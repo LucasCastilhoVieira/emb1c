@@ -226,6 +226,15 @@ class PlanService:
         task = get_task(plan, task_id)
         config = self._workspace.load_config(root)
 
+        if config.require_approval and not plan.approved:
+            raise QualityGateError(
+                f"Quality gate blocked completion of task '{task.id}'.",
+                reasons=[
+                    f"Plan '{plan.slug}' is not approved. Ask the user to review "
+                    f".emb1c/plans/{plan.slug}/PLAN.md and run `emb1c plan approve --plan {plan.slug}`."
+                ],
+            )
+
         gate = self._evaluate_gates(
             root,
             config,

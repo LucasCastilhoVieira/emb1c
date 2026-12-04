@@ -143,6 +143,49 @@ def test_init_autodetects_checks(tmp_path: Path, monkeypatch) -> None:
     assert poly_cfg["checks"] == ["go test ./...", "cargo test"]
 
 
+def test_pt_br_language_localizes_agents_and_templates(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    init_res = runner.invoke(app, ["init", "--language", "pt-BR", "--plain"])
+    assert init_res.exit_code == 0, init_res.output
+    cfg = yaml.safe_load((tmp_path / ".emb1c" / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["language"] == "pt-BR"
+
+    agents_md = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
+    assert "LANGUAGE=pt-BR" in agents_md
+    assert "require_approval: true" in agents_md
+
+    index_md = (tmp_path / ".emb1c" / "general-context" / "INDEX.md").read_text(encoding="utf-8")
+    assert "# Índice de Contexto Geral" in index_md
+
+    create_res = runner.invoke(
+        app,
+        [
+            "plan", "create", "Corrigir fluxo", "--quick", "--slug", "fix-pt",
+            "--file", "app.py", "--criteria", "Testes passando", "--plain",
+        ],
+    )
+    assert create_res.exit_code == 0, create_res.output
+    assert "language=pt-BR" in create_res.output
+
+    plan_md = (tmp_path / ".emb1c" / "plans" / "fix-pt" / "PLAN.md").read_text(encoding="utf-8")
+    assert "# Plano: Corrigir fluxo" in plan_md
+    assert "## Tarefas" in plan_md
+    assert "aguardando revisão" in plan_md
+
+    task_md = (tmp_path / ".emb1c" / "plans" / "fix-pt" / "TASK.md").read_text(encoding="utf-8")
+    assert "## Critérios de Aceite" in task_md
+
+    done_res = runner.invoke(
+        app, ["done", "01", "--plan", "fix-pt", "--summary", "Fluxo corrigido", "--plain"]
+    )
+    assert done_res.exit_code == 0, done_res.output
+    handoff_md = (tmp_path / ".emb1c" / "plans" / "fix-pt" / "handoff.md").read_text(encoding="utf-8")
+    assert "## Concluídas" in handoff_md
+    assert "concluídas" in handoff_md
+
+
 def test_dot_prefixed_task_files_keep_their_leading_dot(tmp_path: Path, monkeypatch) -> None:
     _init(tmp_path, monkeypatch)
     assert runner.invoke(app, ["plan", "create", "P", "--slug", "p"]).exit_code == 0

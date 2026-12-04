@@ -57,6 +57,16 @@ app.add_typer(rule_app, name="rule")
 app.add_typer(hook_app, name="hook")
 
 
+def _with_language_details(
+    container: AppContainer, root: Path, details: dict[str, object], mode: OutputMode
+) -> dict[str, object]:
+    if mode == "plain":
+        lang = container.workspace.load_config(root).language
+        if lang.strip().lower().startswith("pt"):
+            details["language"] = lang
+    return details
+
+
 def _fail(exc: Emb1cError, mode: OutputMode) -> None:
     if isinstance(exc, QualityGateError):
         render_message(
@@ -113,6 +123,12 @@ def init(
         "-a",
         help="Install hooks for an agent (repeatable): kiro, claude, codex, cursor or antigravity.",
     ),
+    language: str = typer.Option(
+        "en",
+        "--language",
+        "-l",
+        help="Language for generated templates and agent instructions (e.g. en, pt-BR).",
+    ),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
@@ -120,7 +136,9 @@ def init(
     container = build_container()
     root = Path.cwd().resolve()
     try:
-        details = container.workspace.init(root, sync_agents=not no_sync, agents=agent)
+        details = container.workspace.init(
+            root, sync_agents=not no_sync, agents=agent, language=language
+        )
         if agent:
             details["indexed_files"] = container.brief.warm_index(root)
     except Emb1cError as exc:
@@ -214,7 +232,11 @@ def context_add(
     }
     if missing:
         details["missing_files"] = missing
-    render_message(f"Context '{doc.topic}' saved.", details=details, mode=mode)
+    render_message(
+        f"Context '{doc.topic}' saved.",
+        details=_with_language_details(container, root, details, mode),
+        mode=mode,
+    )
 
 
 @context_app.command(
@@ -244,7 +266,11 @@ def context_append(
     }
     if missing:
         details["missing_files"] = missing
-    render_message(f"Note added to '{doc.topic}'.", details=details, mode=mode)
+    render_message(
+        f"Note added to '{doc.topic}'.",
+        details=_with_language_details(container, root, details, mode),
+        mode=mode,
+    )
 
 
 @context_app.command("show")
@@ -351,15 +377,29 @@ def plan_create(
     except Emb1cError as exc:
         _fail(exc, mode)
 
+    config = container.workspace.load_config(root)
+    details: dict[str, object] = {
+        "root": str(root),
+        "slug": plan.slug,
+        "mode": plan.mode,
+        "path": saved.relative_to(root).as_posix(),
+        "tasks": len(plan.tasks),
+    }
+    if config.require_approval and not plan.approved:
+        details["approval_required"] = True
+        details["warning"] = (
+            f"APPROVAL REQUIRED: Plan '{plan.slug}' is not approved yet. "
+            f"Stop and ask the user to review PLAN.md/TASK.md and run "
+            f"'emb1c plan approve --plan {plan.slug}' before editing any code."
+        )
+    if config.language.strip().lower().startswith("pt"):
+        details["language"] = config.language
+        details["language_note"] = (
+            "Write plan/task titles, criteria, summaries, contexts, and rules in pt-BR."
+        )
     render_message(
         f"Plan '{plan.slug}' created ({plan.mode}).",
-        details={
-            "root": str(root),
-            "slug": plan.slug,
-            "mode": plan.mode,
-            "path": saved.relative_to(root).as_posix(),
-            "tasks": len(plan.tasks),
-        },
+        details=details,
         mode=mode,
     )
 
@@ -393,14 +433,19 @@ def plan_add_task(
 
     render_message(
         f"Task '{task.id}' added to plan '{plan.slug}'.",
-        details={
-            "root": str(root),
-            "plan": plan.slug,
-            "task": task.id,
-            "role": task.role,
-            "files": task.files,
-            "depends_on": task.depends_on,
-        },
+        details=_with_language_details(
+            container,
+            root,
+            {
+                "root": str(root),
+                "plan": plan.slug,
+                "task": task.id,
+                "role": task.role,
+                "files": task.files,
+                "depends_on": task.depends_on,
+            },
+            mode,
+        ),
         mode=mode,
     )
 
@@ -615,7 +660,12 @@ def rule_add(
 
     render_message(
         f"Rule '{rule.id}' saved.",
-        details={"root": str(root), "id": rule.id, "scope": rule.scope, "text": rule.text},
+        details=_with_language_details(
+            container,
+            root,
+            {"root": str(root), "id": rule.id, "scope": rule.scope, "text": rule.text},
+            mode,
+        ),
         mode=mode,
     )
 

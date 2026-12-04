@@ -38,15 +38,21 @@ class WorkspaceService:
         self._hook_installer = hook_installer
 
     def init(
-        self, root: Path, sync_agents: bool = True, agents: list[str] | None = None
+        self,
+        root: Path,
+        sync_agents: bool = True,
+        agents: list[str] | None = None,
+        language: str = "en",
     ) -> dict[str, object]:
-        created = self._workspace.init_workspace(root)
+        created = self._workspace.init_workspace(root, language=language)
+        config = self._workspace.load_config(root)
         details: dict[str, object] = {
             "root": str(root),
             "created": [p.relative_to(root).as_posix() for p in created],
+            "language": config.language,
         }
         if sync_agents:
-            agents_path, action = self._sync_writer.sync(root)
+            agents_path, action = self._sync_writer.sync(root, language=config.language)
             details["agents_md"] = f"{agents_path.name} ({action})"
         ignore_path, ignore_action = self._workspace.ensure_gitignore(
             root, GITIGNORE_ENTRIES
@@ -74,7 +80,11 @@ class WorkspaceService:
         return details
 
     def sync(self, root: Path) -> tuple[Path, str]:
-        return self._sync_writer.sync(root)
+        language = self._workspace.load_config(root).language
+        return self._sync_writer.sync(root, language=language)
+
+    def load_config(self, root: Path):
+        return self._workspace.load_config(root)
 
     def scan(self, root: Path, max_files: int = 60) -> ScanReport:
         config = self._workspace.load_config(root)

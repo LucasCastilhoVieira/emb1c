@@ -58,7 +58,11 @@ class HookService:
             return ""
         if self._index_store.load_index(root) is None:
             self._state.append_usage(root, {"event": "prompt", "injected": True, "why": "no-index"})
-            return ACTION_REQUIRED_NO_INDEX
+            output = ACTION_REQUIRED_NO_INDEX
+            approval_note = self._pending_approval_note(root)
+            if approval_note:
+                output += "\n\n" + approval_note
+            return output
         result = self._brief.build_brief(root, text, max_tokens=HOOK_BRIEF_TOKENS)
         total_terms = len(tokenize(text))
         mostly_unknown = total_terms > 0 and len(result.unknown_terms) * 2 > total_terms
@@ -76,7 +80,26 @@ class HookService:
         output = "emb1c brief (automatic, local index):\n" + result.content
         if needs_manual_brief:
             output += "\n\n" + ACTION_REQUIRED_BRIEF
+        approval_note = self._pending_approval_note(root)
+        if approval_note:
+            output += "\n\n" + approval_note
         return output
+
+    def _pending_approval_note(self, root: Path) -> str | None:
+        config = self._workspace.load_config(root)
+        if not config.require_approval:
+            return None
+        pending = [
+            p.slug
+            for p in self._plans.list_plans(root)
+            if not p.approved and any(t.status != "done" for t in p.tasks)
+        ]
+        if not pending:
+            return None
+        return (
+            f"APPROVAL REQUIRED: Active plan '{pending[-1]}' is pending approval. "
+            f"Do not edit code until the user runs `emb1c plan approve --plan {pending[-1]}`."
+        )
 
     def stash_prompt(self, root: Path, prompt: str) -> None:
         """Remember a task-like prompt for agents whose prompt hook cannot inject context."""
@@ -127,10 +150,26 @@ class HookService:
         )
         rules_count = len(self._rules.load_rules(root))
 
-        lines = [f"{checks_str}|plans={len(plan_lines)}|{ctx_str}|rules={rules_count}"]
+        summary_parts = [checks_str, f"plans={len(plan_lines)}", ctx_str, f"rules={rules_count}"]
+        if config.require_approval:
+            summary_parts.append("require_approval=yes")
+        if config.language != "en":
+            summary_parts.append(f"language={config.language}")
+        lines = ["|".join(summary_parts)]
         lines.extend(plan_lines)
         for ctx in stale_contexts:
             lines.append(f"context={ctx.topic}|{ctx.status}")
+        if config.require_approval:
+            pending_slugs = [
+                plan.slug
+                for plan in self._plans.list_plans(root)
+                if not plan.approved and any(t.status != "done" for t in plan.tasks)
+            ]
+            if pending_slugs:
+                lines.append(
+                    f"APPROVAL REQUIRED: Plan(s) pending approval ({','.join(pending_slugs)}). "
+                    "Ask user to run `emb1c plan approve` before editing code."
+                )
         return ("emb1c state:\n" + "\n".join(lines))[:SESSION_MAX_CHARS]
 
     def check_write(self, root: Path, raw_path: str) -> str | None:
@@ -141,20 +180,32 @@ class HookService:
         if Path(rel).is_absolute() or rel.startswith("../") or rel.startswith(".emb1c/"):
             return None
 
+        plans = self._plans.list_plans(root)
         claimed: list[tuple[Plan, TaskItem]] = [
             (plan, task)
-            for plan in self._plans.list_plans(root)
+            for plan in plans
             for task in plan.tasks
             if task.status == "doing"
         ]
+        unapproved = [
+            plan for plan in plans if not plan.approved and any(t.status != "done" for t in plan.tasks)
+        ]
         reason: str | None
         if not claimed:
-            reason = (
-                "emb1c: no task is claimed. Create a plan (`emb1c plan create`, "
-                "`emb1c plan add-task --file <paths>`), ask the user to review "
-                ".emb1c/plans/<slug>/PLAN.md and run `emb1c plan approve`, then run "
-                "`emb1c plan next --claim <agent>`."
-            )
+            if unapproved:
+                p = unapproved[-1]
+                reason = (
+                    f"emb1c: plan '{p.slug}' is not approved and no task is claimed. "
+                    f"Ask the user to review .emb1c/plans/{p.slug}/PLAN.md and run "
+                    f"`emb1c plan approve --plan {p.slug}`, then run `emb1c plan next --claim <agent>`."
+                )
+            else:
+                reason = (
+                    "emb1c: no task is claimed. Create a plan (`emb1c plan create`, "
+                    "`emb1c plan add-task --file <paths>`), ask the user to review "
+                    ".emb1c/plans/<slug>/PLAN.md and run `emb1c plan approve`, then run "
+                    "`emb1c plan next --claim <agent>`."
+                )
         else:
             reason = self._scope_reason(rel, claimed)
         self._state.append_usage(

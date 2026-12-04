@@ -372,3 +372,17 @@ def test_antigravity_warns_on_three_distinct_writes_without_plan(tmp_path: Path,
             msg = json.loads(out.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
             assert "ACTION REQUIRED:" in msg
             assert "3 distinct files" in msg
+
+
+def test_session_and_prompt_hooks_warn_when_plan_pending_approval(tmp_path: Path, monkeypatch) -> None:
+    _indexed(tmp_path, monkeypatch, require_approval=True)
+    runner.invoke(app, ["plan", "create", "Export", "--quick", "--slug", "p", "--file", "src/invoice.py"])
+
+    session_out = _run("session", "antigravity", {"cwd": str(tmp_path)})
+    session_msg = json.loads(session_out.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "require_approval=yes" in session_msg
+    assert "APPROVAL REQUIRED:" in session_msg
+
+    prompt_out = _run("prompt", "kiro", {"cwd": str(tmp_path), "prompt": TASK})
+    assert "APPROVAL REQUIRED:" in prompt_out.stdout
+    assert "emb1c plan approve --plan p" in prompt_out.stdout

@@ -80,3 +80,29 @@ def test_review_file_lists_files_and_approval_state(tmp_path: Path, monkeypatch)
     assert "approved (" in review.read_text(encoding="utf-8")
     data = json.loads((tmp_path / ".emb1c" / "plans" / "p1" / "plan.json").read_text("utf-8"))
     assert data["approved"] is True
+
+
+def test_plan_create_warns_when_require_approval_is_true(tmp_path: Path, monkeypatch) -> None:
+    _init(tmp_path, monkeypatch, require_approval=True)
+    res = runner.invoke(app, ["plan", "create", "Quick fix", "--quick", "--slug", "q1", "--plain"])
+    assert res.exit_code == 0, res.output
+    assert "APPROVAL REQUIRED:" in res.output
+    assert "emb1c plan approve --plan q1" in res.output
+
+
+def test_done_blocked_until_plan_is_approved(tmp_path: Path, monkeypatch) -> None:
+    _init(tmp_path, monkeypatch, require_approval=True)
+    assert (
+        runner.invoke(app, ["plan", "create", "Quick fix", "--quick", "--slug", "q1"]).exit_code
+        == 0
+    )
+
+    blocked = runner.invoke(app, ["done", "01", "--summary", "Finished", "--json"])
+    assert blocked.exit_code == 1
+    payload = json.loads(blocked.output)
+    assert payload["ok"] is False
+    assert any("not approved" in r for r in payload["reasons"])
+
+    assert runner.invoke(app, ["plan", "approve", "--plan", "q1"]).exit_code == 0
+    ok = runner.invoke(app, ["done", "01", "--summary", "Finished", "--plain"])
+    assert ok.exit_code == 0, ok.output

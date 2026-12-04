@@ -22,6 +22,7 @@ ROLE_GUIDELINES: dict[TaskRole, str] = {
 
 class ProjectConfig(BaseModel):
     version: int = 1
+    language: str = "en"
     checks: list[str] = Field(default_factory=list)
     check_timeout: int = Field(default=300, gt=0)
     glossary: dict[str, list[str]] = Field(default_factory=dict)

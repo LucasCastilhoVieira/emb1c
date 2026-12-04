@@ -211,7 +211,7 @@ class FileSystemStore:
             finally:
                 _unlock(handle)
 
-    def init_workspace(self, root: Path) -> list[Path]:
+    def init_workspace(self, root: Path, language: str = "en") -> list[Path]:
         created: list[Path] = []
         emb1c_dir = self._emb1c_dir(root)
         context_dir = self._context_dir(root)
@@ -224,7 +224,7 @@ class FileSystemStore:
 
         config_path = emb1c_dir / CONFIG_FILE
         if not config_path.exists():
-            config = ProjectConfig(checks=detect_checks(root))
+            config = ProjectConfig(language=language, checks=detect_checks(root))
             config_path.write_text(
                 yaml.safe_dump(config.model_dump(), sort_keys=False, allow_unicode=True),
                 encoding="utf-8",
@@ -367,24 +367,43 @@ class FileSystemStore:
         data["body"] = body
         return ContextDoc.model_validate(data)
 
+    @staticmethod
+    def _is_pt(language: str) -> bool:
+        return language.strip().lower().startswith("pt")
+
     def _rebuild_context_index(self, root: Path) -> Path:
         context_dir = self._context_dir(root)
         context_dir.mkdir(parents=True, exist_ok=True)
         index_path = context_dir / INDEX_FILE
 
+        is_pt = self._is_pt(self.load_config(root).language)
         docs = self.list_contexts(root) if self._emb1c_dir(root).is_dir() else []
-        lines = [
-            "# General Context Index",
-            "",
-            "Run `emb1c context show <topic>` to load only the context you need.",
-            "",
-        ]
-        if not docs:
-            lines.append("_No context documents yet. Run `emb1c context add <topic>`._")
+        if is_pt:
+            lines = [
+                "# Índice de Contexto Geral",
+                "",
+                "Execute `emb1c context show <topic>` para carregar apenas o contexto necessário.",
+                "",
+            ]
+            if not docs:
+                lines.append("_Nenhum documento de contexto ainda. Execute `emb1c context add <topic>`._")
+            else:
+                for doc in docs:
+                    covers = f" (cobre: {', '.join(doc.covers)})" if doc.covers else ""
+                    lines.append(f"- `{doc.topic}`: {doc.summary}{covers}")
         else:
-            for doc in docs:
-                covers = f" (covers: {', '.join(doc.covers)})" if doc.covers else ""
-                lines.append(f"- `{doc.topic}`: {doc.summary}{covers}")
+            lines = [
+                "# General Context Index",
+                "",
+                "Run `emb1c context show <topic>` to load only the context you need.",
+                "",
+            ]
+            if not docs:
+                lines.append("_No context documents yet. Run `emb1c context add <topic>`._")
+            else:
+                for doc in docs:
+                    covers = f" (covers: {', '.join(doc.covers)})" if doc.covers else ""
+                    lines.append(f"- `{doc.topic}`: {doc.summary}{covers}")
 
         atomic_write_text(index_path, "\n".join(lines) + "\n")
         return index_path
@@ -432,6 +451,7 @@ class FileSystemStore:
 
     def save_plan(self, root: Path, plan: Plan) -> Path:
         self._ensure_initialized(root)
+        language = self.load_config(root).language
         plan_dir = self._plans_dir(root) / plan.slug
         plan_dir.mkdir(parents=True, exist_ok=True)
 
@@ -442,17 +462,21 @@ class FileSystemStore:
 
         if plan.mode == "quick" and plan.tasks:
             atomic_write_text(
-                plan_dir / "TASK.md", self._render_task_markdown(plan.tasks[0])
+                plan_dir / "TASK.md", self._render_task_markdown(plan.tasks[0], language=language)
             )
         else:
             tasks_dir = plan_dir / "tasks"
             tasks_dir.mkdir(parents=True, exist_ok=True)
             for task in plan.tasks:
                 filename = f"{task.id}-{slugify(task.title)}.md"
-                write_if_changed(tasks_dir / filename, self._render_task_markdown(task))
+                write_if_changed(
+                    tasks_dir / filename, self._render_task_markdown(task, language=language)
+                )
 
-        atomic_write_text(plan_dir / REVIEW_FILE, self._render_plan_markdown(plan))
-        self._write_handoff(root, plan)
+        atomic_write_text(
+            plan_dir / REVIEW_FILE, self._render_plan_markdown(plan, language=language)
+        )
+        self._write_handoff(root, plan, language=language)
         return plan_json
 
     def list_plans(self, root: Path) -> list[Plan]:
@@ -482,7 +506,42 @@ class FileSystemStore:
         active = [p for p in plans if any(t.status != "done" for t in p.tasks)]
         return active[-1] if active else plans[-1]
 
-    def _render_plan_markdown(self, plan: Plan) -> str:
+    def _render_plan_markdown(self, plan: Plan, language: str = "en") -> str:
+        is_pt = self._is_pt(language)
+        if is_pt:
+            state = f"aprovado ({plan.approved_at})" if plan.approved else "aguardando revisão"
+            lines = [
+                f"# Plano: {plan.title}",
+                "",
+                f"- **Slug:** `{plan.slug}`",
+                f"- **Modo:** `{plan.mode}`",
+                f"- **Aprovação:** {state}",
+                "",
+                "Revise as tarefas abaixo, edite com `emb1c plan add-task` e execute "
+                f"`emb1c plan approve --plan {plan.slug}`.",
+                "",
+                "## Tarefas",
+            ]
+            if not plan.tasks:
+                lines.append("_Nenhuma tarefa ainda._")
+            for task in plan.tasks:
+                files = ", ".join(f"`{f}`" for f in task.files) if task.files else "a definir"
+                deps = ", ".join(task.depends_on) if task.depends_on else "nenhuma"
+                lines.extend(
+                    [
+                        "",
+                        f"### {task.id} — {task.title}",
+                        f"- **Papel:** `{task.role}`",
+                        f"- **Status:** `{task.status}`",
+                        f"- **Depende de:** {deps}",
+                        f"- **Arquivos a alterar:** {files}",
+                    ]
+                )
+                if task.criteria:
+                    lines.append("- **Critérios de aceite:**")
+                    lines.extend(f"  - {c}" for c in task.criteria)
+            return "\n".join(lines) + "\n"
+
         state = f"approved ({plan.approved_at})" if plan.approved else "pending review"
         lines = [
             f"# Plan: {plan.title}",
@@ -516,7 +575,33 @@ class FileSystemStore:
                 lines.extend(f"  - {c}" for c in task.criteria)
         return "\n".join(lines) + "\n"
 
-    def _render_task_markdown(self, task: TaskItem) -> str:
+    def _render_task_markdown(self, task: TaskItem, language: str = "en") -> str:
+        is_pt = self._is_pt(language)
+        if is_pt:
+            owner = f" (responsável: `{task.owner}`)" if task.owner else ""
+            deps = ", ".join(task.depends_on) if task.depends_on else "nenhuma"
+            files = ", ".join(f"`{f}`" for f in task.files) if task.files else "a definir"
+            lines = [
+                f"# {task.id} — {task.title}",
+                "",
+                f"- **Papel:** `{task.role}` — {ROLE_GUIDELINES[task.role]}",
+                f"- **Status:** `{task.status}`{owner}",
+                f"- **Depende de:** {deps}",
+                f"- **Arquivos:** {files}",
+                "",
+                "## Critérios de Aceite",
+            ]
+            if task.criteria:
+                mark = "x" if task.status == "done" else " "
+                lines.extend(f"- [{mark}] {c}" for c in task.criteria)
+            else:
+                lines.append("- [ ] Atender ao objetivo da tarefa.")
+
+            if task.summary:
+                lines.extend(["", "## Resumo da Entrega", task.summary])
+
+            return "\n".join(lines) + "\n"
+
         owner = f" (owner: `{task.owner}`)" if task.owner else ""
         deps = ", ".join(task.depends_on) if task.depends_on else "none"
         files = ", ".join(f"`{f}`" for f in task.files) if task.files else "tbd"
@@ -541,13 +626,45 @@ class FileSystemStore:
 
         return "\n".join(lines) + "\n"
 
-    def _write_handoff(self, root: Path, plan: Plan) -> Path:
+    def _write_handoff(self, root: Path, plan: Plan, language: str = "en") -> Path:
         plan_dir = self._plans_dir(root) / plan.slug
         handoff_path = plan_dir / HANDOFF_FILE
+        is_pt = self._is_pt(language)
 
         done_tasks = [t for t in plan.tasks if t.status == "done"]
         doing_tasks = [t for t in plan.tasks if t.status == "doing"]
         todo_tasks = [t for t in plan.tasks if t.status == "todo"]
+
+        if is_pt:
+            lines = [
+                f"# Handoff — {plan.title} (`{plan.slug}`)",
+                "",
+                f"Progresso: **{len(done_tasks)}/{len(plan.tasks)}** concluídas | modo: `{plan.mode}`",
+                "",
+            ]
+            if done_tasks:
+                lines.append("## Concluídas")
+                for t in done_tasks:
+                    summary = f" — {t.summary}" if t.summary else ""
+                    lines.append(f"- `{t.id}` [{t.role}] {t.title}{summary}")
+                lines.append("")
+
+            if doing_tasks:
+                lines.append("## Em Andamento")
+                for t in doing_tasks:
+                    owner = f" (responsável: `{t.owner}`)" if t.owner else ""
+                    lines.append(f"- `{t.id}` [{t.role}] {t.title}{owner}")
+                lines.append("")
+
+            if todo_tasks:
+                lines.append("## Pendentes")
+                for t in todo_tasks:
+                    deps = f" (depende: {', '.join(t.depends_on)})" if t.depends_on else ""
+                    lines.append(f"- `{t.id}` [{t.role}] {t.title}{deps}")
+                lines.append("")
+
+            atomic_write_text(handoff_path, "\n".join(lines))
+            return handoff_path
 
         lines = [
             f"# Handoff — {plan.title} (`{plan.slug}`)",
