@@ -182,4 +182,16 @@ The index is built from the current checkout, so commits that touched files that
 
 ## What `pack` reports
 
-`emb1c pack` prints `pack_tokens`, `overhead_tokens`, `raw_tokens` and `saved`, always marked `estimated`. Tokens are estimated as 1 per 4 characters, which is a rough rule and can be off by 20% or more for code. `raw_tokens` is the cost of reading every context body plus the full text of the task files. `overhead_tokens` is the size of `AGENTS.md`, which the agent loads in every session, and it is counted against the pack. `saved` is the comparison of `pack_tokens + overhead_tokens` with `raw_tokens`. It is not a measurement of what an agent would actually spend, since agents rarely read everything. In an A/B test on pytest (2 runs per side), credits per task averaged 3.9 without emb1c and 3.4 with it, which is within the run-to-run noise.
+`emb1c pack` prints `pack_tokens`, `overhead_tokens`, `raw_tokens` and `saved`, always marked `estimated`. Tokens are estimated as 1 per 4 characters, which is a rough rule and can be off by 20% or more for code. `raw_tokens` is the cost of reading every context body plus the full text of the task files. `overhead_tokens` is the size of `AGENTS.md`, which the agent loads in every session, and it is counted against the pack. `saved` is the comparison of `pack_tokens + overhead_tokens` with `raw_tokens`. It is not a measurement of what an agent would actually spend, since agents rarely read everything. The next section has the measured effect on agent cost.
+
+## Measured effect on agent cost
+
+Savings are not demonstrated. Kiro CLI runs (claude-sonnet-5), credits as reported by the CLI, same prompt on both sides, every run verified with a hidden test (the full suite was also run for the first task on the private project, and no run broke an existing test there):
+
+| Project | Task | Runs per side | Credits without emb1c | Credits with emb1c | Agents that used emb1c |
+| --- | --- | --- | --- | --- | --- |
+| pytest (274 files) | change a summary line | 2 | 3.9 avg | 3.4 avg | 2 of 2 |
+| private Python project (123 files) | add a field and show it, identifiers named in the prompt | 5 | 3.5 avg | 4.0 avg | 1 of 5 |
+| private Python project (123 files) | trim spaces in user-typed names, no code identifiers in the prompt | 3 vs 2 | 9.9 avg | 8.1 and 11.8 | 1 of 2 |
+
+The differences are smaller than the spread between runs on the same side (for example 7.4 to 11.4 credits without emb1c on the last task). Most agents ignored the `AGENTS.md` protocol and searched the code directly, so these runs mostly measure the agent without the tool. In the pytest runs, both agents that used the `brief` left an existing test failing (the change altered text that another test asserted on), and both agents that did not use it found and fixed that test. What the project measures and ships is file selection accuracy, shared memory and multi-agent coordination, not token savings.
