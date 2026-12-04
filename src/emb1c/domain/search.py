@@ -55,6 +55,7 @@ class IndexedFile:
     summary: str = ""
     symbols: list[Symbol] = field(default_factory=list)
     symbol_tokens: list[str] = field(default_factory=list)
+    routes: list[str] = field(default_factory=list)
 
 
 FileIndex = dict[str, IndexedFile]
@@ -188,7 +189,8 @@ class _FileTokens:
         self.entry = entry
         self.symbols = set(entry.symbol_tokens)
         self.path = _path_tokens(entry.path)
-        self.doc = set(tokenize(entry.summary))
+        route_text = " ".join(entry.routes)
+        self.doc = set(tokenize(f"{entry.summary} {route_text}".strip()))
         self._symbol_map: dict[str, list[Symbol]] | None = None
 
     def all(self) -> set[str]:
@@ -332,6 +334,17 @@ def search(
             best_symbols, together = _best_symbols(tokens, matched)
             if len(together) >= 2:
                 score += SAME_SYMBOL_WEIGHT * sum(idf[t] for t in together)
+        elif tokens.entry.routes:
+            for route_entry in tokens.entry.routes:
+                route_tokens = set(tokenize(route_entry))
+                if any(t in route_tokens for t in matched):
+                    func_name = route_entry.rsplit("->", 1)[-1].strip() if "->" in route_entry else ""
+                    if func_name:
+                        for sym in tokens.entry.symbols:
+                            if sym.name == func_name or sym.name.endswith(f".{func_name}"):
+                                if sym not in best_symbols:
+                                    best_symbols.append(sym)
+                    break
         score = score * factor + bonuses.get(path, 0.0)
         candidates.append(
             Candidate(

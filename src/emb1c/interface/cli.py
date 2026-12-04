@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -396,6 +397,11 @@ def plan_create(
         details["language"] = config.language
         details["language_note"] = (
             "Write plan/task titles, criteria, summaries, contexts, and rules in pt-BR."
+        )
+    if re.search(r"\s+(?:\+|e|and)\s+", title, re.IGNORECASE):
+        details["split_warning"] = (
+            "Plan title appears to combine multiple objectives ('+' / 'e' / 'and'); "
+            "consider splitting into separate plans."
         )
     render_message(
         f"Plan '{plan.slug}' created ({plan.mode}).",

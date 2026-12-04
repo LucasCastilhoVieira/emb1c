@@ -41,7 +41,7 @@ HANDOFF_FILE = "handoff.md"
 REVIEW_FILE = "PLAN.md"
 LOCK_FILE = ".lock"
 INDEX_JSON_FILE = "index.json"
-INDEX_VERSION = 4
+INDEX_VERSION = 5
 LOCK_TIMEOUT_SECONDS = 10.0
 
 
@@ -424,8 +424,9 @@ class FileSystemStore:
                     summary=summary,
                     symbols=[Symbol(n, k, s, e) for n, k, s, e in symbols],
                     symbol_tokens=tokens,
+                    routes=routes,
                 )
-                for rel, (size, mtime_ns, summary, symbols, tokens) in raw["files"].items()
+                for rel, (size, mtime_ns, summary, symbols, tokens, routes) in raw["files"].items()
             }
         except (ValueError, KeyError, TypeError):
             return None
@@ -442,6 +443,7 @@ class FileSystemStore:
                     entry.summary,
                     [[s.name, s.kind, s.start, s.end] for s in entry.symbols],
                     entry.symbol_tokens,
+                    entry.routes,
                 ]
                 for rel, entry in index.items()
             },
@@ -460,7 +462,7 @@ class FileSystemStore:
             plan_json, json.dumps(plan.model_dump(), ensure_ascii=False, indent=2) + "\n"
         )
 
-        if plan.mode == "quick" and plan.tasks:
+        if plan.mode == "quick" and len(plan.tasks) == 1:
             atomic_write_text(
                 plan_dir / "TASK.md", self._render_task_markdown(plan.tasks[0], language=language)
             )
@@ -595,7 +597,7 @@ class FileSystemStore:
                 mark = "x" if task.status == "done" else " "
                 lines.extend(f"- [{mark}] {c}" for c in task.criteria)
             else:
-                lines.append("- [ ] Atender ao objetivo da tarefa.")
+                lines.append(f"- [ ] Validar critérios de '{task.title}' via `emb1c check`.")
 
             if task.summary:
                 lines.extend(["", "## Resumo da Entrega", task.summary])
@@ -619,7 +621,7 @@ class FileSystemStore:
             mark = "x" if task.status == "done" else " "
             lines.extend(f"- [{mark}] {c}" for c in task.criteria)
         else:
-            lines.append("- [ ] Satisfy the task objective.")
+            lines.append(f"- [ ] Verify '{task.title}' via `emb1c check`.")
 
         if task.summary:
             lines.extend(["", "## Delivery Summary", task.summary])

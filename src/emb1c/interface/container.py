@@ -61,6 +61,7 @@ def build_container() -> AppContainer:
         rules=fs_store,
         context_service=context_service,
         references=LocalReferenceFinder(),
+        git=git,
     )
     hook_service = HookService(
         workspace=fs_store,

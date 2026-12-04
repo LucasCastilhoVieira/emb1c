@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -27,6 +28,93 @@ from emb1c.domain.rules import (
     utc_now_iso,
     validate_role,
 )
+from emb1c.domain.search import is_doc_path, is_test_path
+
+_MULTI_OBJECTIVE_RE = re.compile(r"\s+(?:\+|e|and)\s+", re.IGNORECASE)
+_LAYER_ORDER = (
+    "interface",
+    "repository",
+    "usecase",
+    "controller",
+    "core",
+    "tests",
+    "docs",
+)
+
+
+def _classify_layer(rel_path: str) -> str:
+    lower = rel_path.lower()
+    if is_test_path(rel_path):
+        return "tests"
+    if is_doc_path(rel_path):
+        return "docs"
+    if any(k in lower for k in ("interface", "port", "schema", "entity", "model", "domain", "dto")):
+        return "interface"
+    if any(k in lower for k in ("repo", "repository", "store", "dao", "db", "infra")):
+        return "repository"
+    if any(k in lower for k in ("usecase", "use_case", "service", "application", "handler")):
+        return "usecase"
+    if any(k in lower for k in ("controller", "route", "router", "api", "endpoint", "view")):
+        return "controller"
+    return "core"
+
+
+def _infer_criteria(layer: str, files: list[str], title: str, is_pt: bool) -> list[str]:
+    joined_lower = " ".join(files).lower()
+    if layer == "controller":
+        if "v1" in joined_lower and "v2" in joined_lower:
+            return [
+                "Rota registrada e retorna 200 em v1 e v2"
+                if is_pt
+                else "Route registered and returns 200 in v1 and v2"
+            ]
+        return [
+            "Rota/endpoint registrado e retorna o status HTTP esperado"
+            if is_pt
+            else "Route/endpoint registered and returns expected HTTP status"
+        ]
+    if layer == "interface":
+        return [
+            "Contratos/interfaces atualizados sem quebrar implementações existentes"
+            if is_pt
+            else "Contracts/interfaces updated without breaking existing implementations"
+        ]
+    if layer == "repository":
+        return [
+            "Consultas/persistência implementadas tratando caso vazio e erro"
+            if is_pt
+            else "Queries/persistence implemented handling empty and error cases"
+        ]
+    if layer == "usecase":
+        return [
+            "Regra de negócio implementada na camada de usecase/service"
+            if is_pt
+            else "Business logic implemented in usecase/service layer"
+        ]
+    if layer == "tests":
+        return [
+            "Teste cobre o caso vazio e o caso com dados e passa"
+            if is_pt
+            else "Tests cover empty and populated cases and pass"
+        ]
+    if layer == "docs":
+        return [
+            "Documentação/configuração atualizada e consistente com o código"
+            if is_pt
+            else "Documentation/config updated and consistent with code"
+        ]
+    if files:
+        names = ", ".join(files[:3])
+        return [
+            f"Alterações em {names} implementadas e validadas pelos checks"
+            if is_pt
+            else f"Changes in {names} implemented and verified by checks"
+        ]
+    return [
+        f"Implementar '{title}' e validar com emb1c check"
+        if is_pt
+        else f"Implement '{title}' and verify with emb1c check"
+    ]
 
 
 class PlanService:
@@ -56,18 +144,60 @@ class PlanService:
     ) -> tuple[Plan, Path]:
         valid_role = validate_role(role)
         plan_slug = slugify(slug) if slug else f"{date.today().strftime('%Y-%m')}-{slugify(title)}"
+        is_pt = self._workspace.load_config(root).language.strip().lower().startswith("pt")
+        normalized_files = [self._workspace.normalize_rel_path(root, f) for f in (files or [])]
 
         tasks: list[TaskItem] = []
         if quick:
-            tasks.append(
-                TaskItem(
-                    id="01",
-                    title=title.strip(),
-                    role=valid_role,
-                    files=[self._workspace.normalize_rel_path(root, f) for f in (files or [])],
-                    criteria=list(criteria or []),
+            if len(normalized_files) > 1:
+                grouped: dict[str, list[str]] = {}
+                for f in normalized_files:
+                    grouped.setdefault(_classify_layer(f), []).append(f)
+                ordered_layers = [layer for layer in _LAYER_ORDER if layer in grouped]
+                if len(ordered_layers) > 1:
+                    prev_id: str | None = None
+                    for idx, layer in enumerate(ordered_layers, start=1):
+                        tid = f"{idx:02d}"
+                        layer_files = grouped[layer]
+                        layer_role = (
+                            "tester"
+                            if layer == "tests"
+                            else "architect"
+                            if layer == "interface"
+                            else valid_role
+                        )
+                        layer_criteria = (
+                            list(criteria)
+                            if criteria and idx == 1
+                            else _infer_criteria(layer, layer_files, title.strip(), is_pt)
+                        )
+                        tasks.append(
+                            TaskItem(
+                                id=tid,
+                                title=f"{title.strip()} ({layer})",
+                                role=layer_role,
+                                depends_on=[prev_id] if prev_id else [],
+                                files=layer_files,
+                                criteria=layer_criteria,
+                            )
+                        )
+                        prev_id = tid
+            if not tasks:
+                single_layer = _classify_layer(normalized_files[0]) if normalized_files else "core"
+                single_criteria = (
+                    list(criteria)
+                    if criteria
+                    else _infer_criteria(single_layer, normalized_files, title.strip(), is_pt)
                 )
-            )
+                tasks.append(
+                    TaskItem(
+                        id="01",
+                        title=title.strip(),
+                        role=valid_role,
+                        files=normalized_files,
+                        criteria=single_criteria,
+                    )
+                )
 
         plan = Plan(
             slug=plan_slug,

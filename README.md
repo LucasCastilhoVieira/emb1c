@@ -27,9 +27,10 @@ uv run emb1c --help
 ## Quickstart
 
 ```bash
-# Initialize .emb1c/ and generate AGENTS.md (4 lines, natively read by Kiro and other agents)
-# Also creates or updates .gitignore with .emb1c/ and AGENTS.md
+# Initialize .emb1c/ and generate AGENTS.md (natively read by Kiro and other agents)
+# Auto-detects common test runners for `checks` and updates .gitignore
 emb1c init
+emb1c init --language pt-BR
 emb1c sync
 
 # Also install agent hooks and build the index (see "Agent hooks" below)
@@ -95,10 +96,11 @@ emb1c status
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `checks` | `[]` | Shell commands run by `emb1c check` and `emb1c done`. Any non-zero exit fails (and `done` blocks completion). |
+| `language` | `"en"` | Language for generated templates (`PLAN.md`, `TASK.md`, `handoff.md`, `INDEX.md`) and `AGENTS.md` instructions (e.g. `en`, `pt-BR`). |
+| `checks` | auto-detected | Shell commands run by `emb1c check` and `emb1c done` (auto-detected on `init` for pytest, npm/pnpm/yarn, Go, Cargo). `emb1c check` warns `UNCONFIGURED` when empty and fails `plan-gate` if 3+ git files changed without an approved plan or `done`. |
 | `check_timeout` | `300` | Seconds each check may run. A check that exceeds it is killed and counts as failed. |
 | `claim_ttl_minutes` | `120` | Age after which an in-progress claim is listed as stale by `emb1c status`. |
-| `require_approval` | `false` | When `true`, `plan next --claim` refuses until the user runs `emb1c plan approve`, and the Kiro write hook blocks edits outside the claimed, approved task. |
+| `require_approval` | `false` | When `true`, `plan create` warns `APPROVAL REQUIRED`, `plan next --claim` and `done` refuse until `emb1c plan approve` is run, hooks surface pending approval, and write hooks block edits outside an approved task. |
 | `default_max_tokens` | `2000` | Default budget for `emb1c pack` and `emb1c brief`. |
 | `glossary` | `{}` | Extra Portuguese → English words for `emb1c brief` (see below). |
 
@@ -106,7 +108,7 @@ Stale claims are only reported. Free the task with `emb1c plan release <id> --fo
 
 ## Plan approval
 
-Every plan has a review file, `.emb1c/plans/<slug>/PLAN.md`, with its tasks, the files each task will change and the acceptance criteria. With `require_approval: true` in `config.yaml`, an agent cannot claim a task (`plan next --claim`) until you read that file and run `emb1c plan approve --plan <slug>`. Adding a task to an approved plan removes the approval, so the new task is reviewed too. `emb1c done` still checks the changed files against the task files. The setting is off by default, so `plan create --quick` keeps working without a human in the loop.
+Every plan has a review file, `.emb1c/plans/<slug>/PLAN.md`, with its tasks, the files each task will change and the acceptance criteria. With `require_approval: true` in `config.yaml`, `plan create` warns `APPROVAL REQUIRED`, and an agent cannot claim a task (`plan next --claim`) or complete it (`emb1c done`) until you read that file and run `emb1c plan approve --plan <slug>`. Adding a task to an approved plan removes the approval, so the new task is reviewed too. `emb1c done` still checks the changed files against the task files. When `plan create --quick` receives `--file` across multiple architectural layers (`interface`, `repository`, `usecase`, `controller`, `tests`, `docs`), it automatically splits them into ordered tasks with `depends_on` and inferred acceptance criteria. The `require_approval` setting is off by default, so `plan create --quick` keeps working without a human in the loop.
 
 ## Agent hooks
 
@@ -118,14 +120,15 @@ Every plan has a review file, `.emb1c/plans/<slug>/PLAN.md`, with its tasks, the
 | Claude Code | `.claude/settings.local.json` (personal file, merged into `hooks`) | Same as Kiro, through `UserPromptSubmit`, `SessionStart`, `PreToolUse` and `PostToolUse` on `Edit`, `Write` and `NotebookEdit`. Check that the file is not committed. |
 | Codex | `.codex/hooks.json` | Same, with the write gate on `apply_patch`: the file paths are read from the patch text, and the write is blocked if any of them is out of scope. Codex skips hooks until you review and trust them with `/hooks`, and only reads project hooks from trusted projects. |
 | Cursor | `.cursor/hooks.json` (`version: 1`) | `beforeSubmitPrompt` cannot add context, so it stores the prompt and the first `postToolUse` after it injects the `brief` (`additional_context`). That is after the agent's first tool call. `sessionStart` adds the session summary and `preToolUse` on `Write` gates writes with a JSON `permission`. Cursor treats malformed `preToolUse` output as a denial, so every answer is valid JSON. |
-| Antigravity | `.agents/hooks.json`, key `emb1c` (other keys are kept) | Same injection and session summary. The brief is injected once per user prompt (Antigravity calls `PreInvocation` before every model call). No write gate: the argument names of its write tools are not documented. |
+| Antigravity | `.agents/hooks.json`, key `emb1c` (other keys are kept) | Same injection and compact session summary (`checks`, `plans`, `contexts`, `rules`). `PreInvocation` injects once per user prompt; `PreToolUse` (`pre-write`) enforces `require_approval` and logs telemetry; `PostToolUse` (`log`) tracks distinct writes and warns when 3+ files are edited without an active plan. |
 
 Only Kiro and Antigravity were run against the real CLI. The Claude Code, Codex and Cursor files follow their documentation and are covered by unit tests, but none of these three CLIs was available to test.
 
 Rules the hooks follow:
 
 - They never fail the agent. Any error, invalid input, or a directory without `.emb1c/` produces no output and exit code 0.
-- Only prompts of at least 20 characters and 4 words are considered. The brief is injected only when its confidence is `medium` or `high`, and is capped at 600 estimated tokens.
+- Only prompts of at least 20 characters and 4 words are considered (except when `require_approval: true` and an active plan is still unapproved, where even short prompts receive `APPROVAL REQUIRED`). When the index is missing, `confidence != high`, or more than half of the terms fall into `not_found_in_code`, the hook appends `ACTION REQUIRED` asking the agent to run `emb1c brief` manually. Brief injection is capped at 600 estimated tokens.
+- The `log` (`postToolUse`/`PostToolUse`) hook tracks distinct edited files and warns when 3+ files are modified without an active plan.
 - The hooks do not build the index. Run `emb1c init --agent ...` or `emb1c brief` once.
 - Each call is appended to `.emb1c/usage.jsonl` (event, tool, path, confidence, tokens; never the prompt text; rotated at 256 KB). Use it to check whether the injection happens and what it costs.
 - An existing `.kiro/agents/emb1c.json` that emb1c did not write is left untouched. An invalid `.agents/hooks.json` is not modified.
@@ -153,11 +156,11 @@ Whether the injected brief lowers agent cost has not been measured. Check `usage
 
 ## `emb1c brief`
 
-`emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/index.json` (symbol names with line ranges, paths and docstring summaries for Python, JS/TS, Go, Rust, Java, C#, Kotlin, PHP, Swift, Ruby, C and C++; other code files are indexed by path only). Documentation and configuration files (`.md`, `.rst`, `.yaml`, `.toml`, `.json`, `.ini`, `.sql`, `Dockerfile`, `Makefile`, `requirements.txt`) are indexed by path and by their headings or top-level keys; lock files and minified files are skipped. The index updates incrementally from file size and mtime.
+`emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/index.json` (symbol names with line ranges, decorator/router HTTP paths for FastAPI/Flask/Express/Spring, paths and docstring summaries for Python, JS/TS, Go, Rust, Java, C#, Kotlin, PHP, Swift, Ruby, C and C++; other code files are indexed by path only). Documentation and configuration files (`.md`, `.rst`, `.yaml`, `.toml`, `.json`, `.ini`, `.sql`, `Dockerfile`, `Makefile`, `requirements.txt`) are indexed by path and by their headings or top-level keys; lock files and minified files are skipped. The index updates incrementally from file size and mtime.
 
-Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower, and less so when the task mentions tests; documentation and config files rank slightly lower unless the task mentions docs, config, install, and similar words). The output has the top files with the matching symbols and their line ranges, up to 3 related test files (`test=`), the files that reference the matched symbols (`used_by=`), the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
+Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower, and less so when the task mentions tests; documentation and config files rank slightly lower unless the task mentions docs, config, install, and similar words). The output has the top files with the matching symbols, line ranges, and `routes=`, up to 3 related test files (`test=`), the files that reference the matched symbols (`used_by=`), the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
 
-`confidence` says how much to trust the result. With `low`, the brief lists candidates only, reports the task words it did not find in the code (`not_found_in_code=`), and asks for verification with grep. Tasks written in Portuguese are bridged to English identifiers by a built-in vocabulary of about 450 common programming words (verb forms and plurals included). Domain words the vocabulary does not know show up in `not_found_in_code=`. Add them to `glossary` in `.emb1c/config.yaml`:
+`confidence` says how much to trust the result. Before reporting `not_found_in_code=`, `emb1c brief` falls back to scanning indexed code files for literal text matches. If a queried term or route exists in documentation/README but not in code, the brief emits `doc_code_mismatch=<term>|<doc>` along with `history=` from `git log -S"<term>" --oneline -n 3` so intentional removals are visible. With `require_approval: true`, it also outputs `require_approval=true|plan_required_if_files>=3`. Tasks written in Portuguese are bridged to English identifiers by a built-in vocabulary of about 450 common programming words (verb forms and plurals included). Domain words the vocabulary does not know show up in `not_found_in_code=`. Add them to `glossary` in `.emb1c/config.yaml`:
 
 ```yaml
 glossary:

@@ -153,6 +153,7 @@ class BriefFile(BaseModel):
     score: float
     matched: list[str] = Field(default_factory=list)
     symbols: list[str] = Field(default_factory=list)
+    routes: list[str] = Field(default_factory=list)
 
 
 class BriefReference(BaseModel):

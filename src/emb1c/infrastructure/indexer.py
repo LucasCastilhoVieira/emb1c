@@ -49,23 +49,56 @@ def _first_line(doc: str | None) -> str:
     return stripped.splitlines()[0][:120] if stripped else ""
 
 
-def _python_symbols(source: str) -> tuple[str, list[Symbol]]:
+_HTTP_METHODS = frozenset({"get", "post", "put", "delete", "patch", "options", "head", "route", "api_route"})
+_JS_ROUTE_RE = re.compile(
+    r"""(?:router|app)\s*\.\s*(get|post|put|delete|patch|all|use)\s*\(\s*['"`]([^'"`]+)['"`]""",
+    re.IGNORECASE,
+)
+_SPRING_ROUTE_RE = re.compile(
+    r"""@(?:Get|Post|Put|Delete|Patch|Request)Mapping\s*\(\s*(?:value\s*=\s*)?['"]([^'"]+)['"]""",
+)
+
+
+def _decorator_route(decorator: ast.expr) -> str | None:
+    if not isinstance(decorator, ast.Call):
+        return None
+    func = decorator.func
+    attr = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+    if attr.lower() not in _HTTP_METHODS:
+        return None
+    if decorator.args and isinstance(decorator.args[0], ast.Constant) and isinstance(decorator.args[0].value, str):
+        return decorator.args[0].value
+    for kw in decorator.keywords:
+        if kw.arg == "path" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+            return kw.value.value
+    return None
+
+
+def _python_symbols(source: str) -> tuple[str, list[Symbol], list[str]]:
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
-        return "", []
+        return "", [], []
 
     docs: list[str] = [_first_line(ast.get_docstring(tree))]
     symbols: list[Symbol] = []
+    routes: list[str] = []
 
     def start_of(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
         decorators = [d.lineno for d in node.decorator_list]
         return min([node.lineno, *decorators])
 
+    def collect_routes(node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str) -> None:
+        for dec in node.decorator_list:
+            path = _decorator_route(dec)
+            if path:
+                routes.append(f"route {path} -> {qualname}")
+
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             symbols.append(Symbol(node.name, "def", start_of(node), node.end_lineno or node.lineno))
             docs.append(_first_line(ast.get_docstring(node)))
+            collect_routes(node, node.name)
         elif isinstance(node, ast.ClassDef):
             symbols.append(
                 Symbol(node.name, "class", start_of(node), node.end_lineno or node.lineno)
@@ -73,15 +106,17 @@ def _python_symbols(source: str) -> tuple[str, list[Symbol]]:
             docs.append(_first_line(ast.get_docstring(node)))
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    qual = f"{node.name}.{item.name}"
                     symbols.append(
                         Symbol(
-                            f"{node.name}.{item.name}",
+                            qual,
                             "method",
                             start_of(item),
                             item.end_lineno or item.lineno,
                         )
                     )
-    return " ".join(d for d in docs if d)[:MAX_SUMMARY_CHARS], symbols
+                    collect_routes(item, qual)
+    return " ".join(d for d in docs if d)[:MAX_SUMMARY_CHARS], symbols, routes
 
 
 _MODS = (
@@ -265,10 +300,10 @@ def _qualify(symbols: list[Symbol]) -> list[Symbol]:
     return symbols
 
 
-def _generic_symbols(source: str, suffix: str) -> tuple[str, list[Symbol]]:
+def _generic_symbols(source: str, suffix: str) -> tuple[str, list[Symbol], list[str]]:
     patterns = _PATTERNS.get(suffix)
     if not patterns:
-        return "", []
+        return "", [], []
     lines = source.splitlines()
     found: list[tuple[str, str, int]] = []
     for number, line in enumerate(lines, start=1):
@@ -297,7 +332,14 @@ def _generic_symbols(source: str, suffix: str) -> tuple[str, list[Symbol]]:
         fallback = max(start, next_start)
         end = _ruby_end(lines, start, fallback) if suffix == ".rb" else _brace_end(events, start, fallback)
         symbols.append(Symbol(name, kind, start, max(start, end)))
-    return "", _qualify(symbols)
+    routes: list[str] = []
+    if suffix in (".ts", ".tsx", ".js", ".jsx", ".mjs"):
+        for m in _JS_ROUTE_RE.finditer(source):
+            routes.append(f"route {m.group(2)}")
+    elif suffix in (".java", ".kt"):
+        for m in _SPRING_ROUTE_RE.finditer(source):
+            routes.append(f"route {m.group(1)}")
+    return "", _qualify(symbols), routes
 
 
 def _joined(items: list[str]) -> str:
@@ -349,9 +391,9 @@ def doc_summary(source: str, suffix: str, name: str) -> str:
     return _joined(items)
 
 
-def extract_index_entry(source: str, suffix: str, name: str = "") -> tuple[str, list[Symbol]]:
+def extract_index_entry(source: str, suffix: str, name: str = "") -> tuple[str, list[Symbol], list[str]]:
     if suffix in DOC_SUFFIXES or name.lower() in DOC_NAMES:
-        return doc_summary(source, suffix, name), []
+        return doc_summary(source, suffix, name), [], []
     if suffix == ".py":
         return _python_symbols(source)
     return _generic_symbols(source, suffix)
@@ -395,7 +437,7 @@ class LocalSourceIndexer:
                     source = Path(dirpath, fname).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
-                summary, symbols = extract_index_entry(source, suffix, fname)
+                summary, symbols, routes = extract_index_entry(source, suffix, fname)
                 fresh[rel] = IndexedFile(
                     path=rel,
                     size=stat.st_size,
@@ -403,6 +445,7 @@ class LocalSourceIndexer:
                     summary=summary,
                     symbols=symbols,
                     symbol_tokens=symbol_token_list(symbols),
+                    routes=routes,
                 )
                 changed = True
 

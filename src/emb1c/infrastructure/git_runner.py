@@ -41,6 +41,23 @@ class SubprocessGitInspector:
             changed.append(rel)
         return sorted(set(changed))
 
+    def pickaxe_log(self, root: Path, term: str, limit: int = 3) -> list[str]:
+        if not term:
+            return []
+        try:
+            proc = subprocess.run(
+                ["git", "log", f"-S{term}", "--oneline", f"-n{limit}"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            return []
+        if proc.returncode != 0:
+            return []
+        return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
 
 class ShellCommandRunner:
     def run(self, command: str, cwd: Path, timeout: float | None = None) -> tuple[int, str]:

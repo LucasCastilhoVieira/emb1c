@@ -57,6 +57,7 @@ class CodeScanner(Protocol):
 
 class GitInspector(Protocol):
     def changed_files(self, root: Path) -> list[str] | None: ...
+    def pickaxe_log(self, root: Path, term: str, limit: int = 3) -> list[str]: ...
 
 
 class CommandRunner(Protocol):

@@ -228,6 +228,105 @@ def test_check_fails_when_three_git_files_changed_without_approved_plan(
     assert ok.exit_code == 0, ok.output
 
 
+def test_brief_indexes_fastapi_routes_and_text_fallback(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    ctrl_dir = tmp_path / "app" / "controllers"
+    ctrl_dir.mkdir(parents=True)
+    (ctrl_dir / "condominium_marketplace_controller.py").write_text(
+        'from fastapi import APIRouter\n'
+        'router = APIRouter()\n\n'
+        '@router.get("/condominium/{condominiumId}/mine")\n'
+        'async def list_by_user(condominiumId: str):\n'
+        '    """List marketplace items for current user."""\n'
+        '    return []\n',
+        encoding="utf-8",
+    )
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+
+    res = runner.invoke(
+        app, ["brief", "marketplace controller routes mine history", "--json"]
+    )
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert "mine" not in payload["unknown_terms"]
+    assert "route" not in payload["unknown_terms"]
+    content = payload["content"]
+    assert "list_by_user" in content
+    assert "/condominium/{condominiumId}/mine" in content
+
+
+def test_brief_reports_doc_code_mismatch_and_git_history(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=tmp_path, check=True)
+
+    (tmp_path / "app.py").write_text(
+        'def get_photo():\n    return "/photo/{id}"\n', encoding="utf-8"
+    )
+    (tmp_path / "README.md").write_text(
+        "# API\n\n- `GET /photo/{id}`\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "app.py", "README.md"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "feat: add photo route"], cwd=tmp_path, check=True, capture_output=True)
+
+    (tmp_path / "app.py").write_text("def health():\n    return 'ok'\n", encoding="utf-8")
+    subprocess.run(["git", "add", "app.py"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "fix: unifição da rota get para photo"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+    res = runner.invoke(app, ["brief", "photo/{id}", "--json"])
+    assert res.exit_code == 0, res.output
+    content = json.loads(res.output)["content"]
+    assert "doc_code_mismatch=photo/{id}|README.md" in content
+    assert "history=" in content
+    assert "fix: unifição da rota get para photo" in content
+
+
+def test_quick_plan_splits_layers_infers_criteria_and_warns_multi_objective(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _init(tmp_path, monkeypatch, language="pt-BR")
+    res = runner.invoke(
+        app,
+        [
+            "plan", "create", "Nova rota + corrigir bug", "--quick", "--slug", "multi-layer",
+            "--file", "app/controllers/v1/marketplace.py",
+            "--file", "app/controllers/v2/marketplace.py",
+            "--file", "app/usecases/list_marketplace.py",
+            "--file", "app/usecases/interfaces/i_list_marketplace.py",
+            "--file", "app/repositories/marketplace_repo.py",
+            "--file", "app/repositories/interfaces/i_marketplace_repo.py",
+            "--file", "tests/test_marketplace.py",
+            "--file", "README.md",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert payload["tasks"] > 1
+    assert "split_warning" in payload
+
+    plan_json = json.loads(
+        (tmp_path / ".emb1c" / "plans" / "multi-layer" / "plan.json").read_text(encoding="utf-8")
+    )
+    tasks = plan_json["tasks"]
+    assert len(tasks) >= 5
+    assert tasks[1]["depends_on"] == ["01"]
+    for task in tasks:
+        assert task["criteria"]
+        assert all("Satisfy the task objective" not in c for c in task["criteria"])
+    ctrl_task = next(t for t in tasks if "controller" in t["title"])
+    assert any("v1 e v2" in c for c in ctrl_task["criteria"])
+
+
 def test_dot_prefixed_task_files_keep_their_leading_dot(tmp_path: Path, monkeypatch) -> None:
     _init(tmp_path, monkeypatch)
     assert runner.invoke(app, ["plan", "create", "P", "--slug", "p"]).exit_code == 0
