@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -147,7 +147,7 @@ def test_claim_records_time_and_stale_claims_show_in_status(
 
     path = _plan_path(tmp_path)
     plan = json.loads(path.read_text(encoding="utf-8"))
-    old = datetime.now(timezone.utc) - timedelta(hours=5)
+    old = datetime.now(UTC) - timedelta(hours=5)
     plan["tasks"][0]["claimed_at"] = old.replace(microsecond=0).isoformat()
     path.write_text(json.dumps(plan), encoding="utf-8")
 

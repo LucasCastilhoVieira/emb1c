@@ -43,13 +43,25 @@ INDEX_VERSION = 2
 LOCK_TIMEOUT_SECONDS = 10.0
 
 
+def _replace_with_retry(source: str, target: Path) -> None:
+    attempts = 8 if sys.platform == "win32" else 1
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
-        os.replace(tmp_name, path)
+        _replace_with_retry(tmp_name, path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
@@ -117,7 +129,10 @@ class FileSystemStore:
                 return candidate.resolve().relative_to(root.resolve()).as_posix()
             except ValueError:
                 return candidate.as_posix()
-        return candidate.as_posix().lstrip("./")
+        posix = candidate.as_posix()
+        while posix.startswith("./"):
+            posix = posix[2:]
+        return posix
 
     def read_text_file(self, path: Path) -> str:
         return path.read_text(encoding="utf-8", errors="replace")

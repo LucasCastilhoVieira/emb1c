@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -11,9 +11,9 @@ from emb1c.infrastructure.fs_store import find_project_root
 from emb1c.interface.container import build_container
 from emb1c.interface.output import (
     OutputMode,
+    render_brief,
     render_context_doc,
     render_context_list,
-    render_brief,
     render_message,
     render_pack,
     render_plans_list,
@@ -67,6 +67,16 @@ def _fail(exc: Emb1cError, mode: OutputMode) -> None:
     raise typer.Exit(code=1)
 
 
+def _use_utf8_output() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):
+                continue
+
+
 def _version_callback(value: bool) -> None:
     if value:
         print(f"emb1c {__version__}")
@@ -84,7 +94,7 @@ def main(
         is_eager=True,
     ),
 ) -> None:
-    return
+    _use_utf8_output()
 
 
 @app.command(help="Initialize .emb1c/ workspace and sync AGENTS.md.")
@@ -138,7 +148,7 @@ def context_add(
         [], "--covers", "-c", help="Covered source file path (repeatable)."
     ),
     body: str = typer.Option("", "--body", "-b", help="Markdown body content."),
-    body_file: Optional[Path] = typer.Option(
+    body_file: Path | None = typer.Option(
         None, "--body-file", help="Read markdown body from a file."
     ),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
@@ -221,7 +231,7 @@ def plan_create(
     quick: bool = typer.Option(
         False, "--quick", "-q", help="Lightweight single-task mode (creates TASK.md)."
     ),
-    slug: Optional[str] = typer.Option(None, "--slug", help="Custom plan directory slug."),
+    slug: str | None = typer.Option(None, "--slug", help="Custom plan directory slug."),
     role: str = typer.Option("coder", "--role", "-r", help="Task role for --quick mode."),
     files: list[str] = typer.Option([], "--file", "-f", help="Target file(s) for --quick mode."),
     criteria: list[str] = typer.Option(
@@ -262,7 +272,7 @@ def plan_create(
 @plan_app.command("add-task")
 def plan_add_task(
     title: str = typer.Argument(..., help="Task title."),
-    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    plan_slug: str | None = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
     role: str = typer.Option("coder", "--role", "-r", help="Role: architect, coder, tester, or reviewer."),
     depends: list[str] = typer.Option([], "--depends", "-d", help="Dependency task ID(s)."),
     files: list[str] = typer.Option([], "--file", "-f", help="Target file(s) for this task."),
@@ -302,8 +312,8 @@ def plan_add_task(
 
 @plan_app.command("next")
 def plan_next(
-    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
-    claim: Optional[str] = typer.Option(None, "--claim", help="Claim the next free task for this agent."),
+    plan_slug: str | None = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    claim: str | None = typer.Option(None, "--claim", help="Claim the next free task for this agent."),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
@@ -327,8 +337,8 @@ def plan_next(
 @plan_app.command("release")
 def plan_release(
     task_id: str = typer.Argument(..., help="Task ID to release back to 'todo' (e.g. 01)."),
-    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
-    agent: Optional[str] = typer.Option(None, "--agent", help="Current owner of the task."),
+    plan_slug: str | None = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    agent: str | None = typer.Option(None, "--agent", help="Current owner of the task."),
     force: bool = typer.Option(False, "--force", help="Release even if owned by another agent."),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
@@ -394,7 +404,7 @@ def check(
 def done(
     task_id: str = typer.Argument(..., help="Completed task ID (e.g. 01)."),
     summary: str = typer.Option(..., "--summary", "-s", help="Short summary written to handoff.md."),
-    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    plan_slug: str | None = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
     skip_checks: bool = typer.Option(False, "--skip-checks", help="Skip checks from config.yaml."),
     allow_extra_files: bool = typer.Option(
         False, "--allow-extra-files", help="Allow completion with changes outside task files."
@@ -432,7 +442,7 @@ def done(
 
 @app.command(help="Show active plan progress and stale context warnings.")
 def status(
-    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    plan_slug: str | None = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
@@ -451,7 +461,7 @@ def scan(
     max_files: int = typer.Option(
         60, "--max-files", help="Maximum entries (files or directory summaries) to list."
     ),
-    skeleton: Optional[str] = typer.Option(
+    skeleton: str | None = typer.Option(
         None, "--skeleton", "-k", help="Extract code skeleton (signatures/types) of one file."
     ),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
@@ -533,7 +543,7 @@ def rule_list(
 def brief(
     task: str = typer.Argument(..., help="Task description, in plain words."),
     max_files: int = typer.Option(5, "--files", "-n", min=1, help="Maximum candidate files."),
-    max_tokens: Optional[int] = typer.Option(None, "--max-tokens", "-m", help="Token budget limit."),
+    max_tokens: int | None = typer.Option(None, "--max-tokens", "-m", help="Token budget limit."),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
@@ -554,8 +564,8 @@ def brief(
 @app.command(help="Build a token-budgeted context pack for a task.")
 def pack(
     task_id: str = typer.Option(..., "--task", "-t", help="Task ID (e.g. 01)."),
-    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
-    max_tokens: Optional[int] = typer.Option(None, "--max-tokens", "-m", help="Token budget limit."),
+    plan_slug: str | None = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    max_tokens: int | None = typer.Option(None, "--max-tokens", "-m", help="Token budget limit."),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:

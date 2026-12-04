@@ -13,8 +13,8 @@ STOPWORDS = frozenset(
     {
         "the", "an", "of", "to", "in", "on", "for", "and", "or", "with", "from", "is", "are",
         "be", "it", "this", "that", "as", "at", "by", "do", "we", "so", "if", "not",
-        "de", "da", "do", "das", "dos", "para", "por", "com", "em", "no", "na", "nos", "nas",
-        "um", "uma", "os", "as", "que", "se", "ao", "aos", "ou", "sem", "sobre", "ser", "ter",
+        "de", "da", "das", "dos", "para", "por", "com", "em", "no", "na", "nos", "nas",
+        "um", "uma", "os", "que", "se", "ao", "aos", "ou", "sem", "sobre", "ser", "ter",
         "pra", "pro", "mais", "como", "isso", "esse", "essa", "ele", "ela",
     }
 )

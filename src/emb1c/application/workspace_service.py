@@ -4,14 +4,13 @@ from pathlib import Path
 
 from emb1c.domain.entities import ScanReport, ScopedRule
 from emb1c.domain.errors import ResourceNotFoundError
-from emb1c.domain.rules import next_rule_id, normalize_rule_id
 from emb1c.domain.ports import (
     AgentSyncWriter,
     CodeScanner,
     RuleStore,
     WorkspaceStore,
 )
-
+from emb1c.domain.rules import next_rule_id, normalize_rule_id
 
 GITIGNORE_ENTRIES = [
     ".emb1c/",

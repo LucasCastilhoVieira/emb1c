@@ -44,7 +44,7 @@ def test_check_passes_and_reports_root(tmp_path: Path, monkeypatch) -> None:
 def test_check_fails_with_exit_code_and_lists_failed_commands(
     tmp_path: Path, monkeypatch
 ) -> None:
-    failing = 'python -c "import sys; print(\'boom\', file=sys.stderr); sys.exit(3)"'
+    failing = 'python -c "import sys; sys.stderr.write(\'boom\'); sys.exit(3)"'
     _init(tmp_path, monkeypatch, checks=['python -c "print(1)"', failing])
     res = runner.invoke(app, ["check", "--json"])
     assert res.exit_code == 1
@@ -98,3 +98,24 @@ def test_agents_protocol_mentions_brief_and_check() -> None:
     assert "emb1c brief" in PROTOCOL_BLOCK
     assert "emb1c check" in PROTOCOL_BLOCK
     assert len(PROTOCOL_BLOCK.splitlines()) <= 6
+
+
+def test_dot_prefixed_task_files_keep_their_leading_dot(tmp_path: Path, monkeypatch) -> None:
+    _init(tmp_path, monkeypatch)
+    assert runner.invoke(app, ["plan", "create", "P", "--slug", "p"]).exit_code == 0
+    res = runner.invoke(
+        app,
+        [
+            "plan", "add-task", "CI", "--plan", "p",
+            "--file", ".github/workflows/ci.yml",
+            "--file", "./src/a.py",
+            "--file", "././src/b.py",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["files"] == [
+        ".github/workflows/ci.yml",
+        "src/a.py",
+        "src/b.py",
+    ]

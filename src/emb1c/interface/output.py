@@ -11,8 +11,8 @@ from rich.table import Table
 
 from emb1c.domain.entities import (
     ROLE_GUIDELINES,
-    ContextDoc,
     BriefResult,
+    ContextDoc,
     ContextSummary,
     PackResult,
     Plan,

@@ -60,6 +60,11 @@ class ShellCommandRunner:
             if posix:
                 os.killpg(proc.pid, signal.SIGKILL)
             else:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True,
+                    check=False,
+                )
                 proc.kill()
             proc.communicate()
             return 124, f"timed out after {timeout:g}s"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import PurePosixPath
 
 from emb1c.domain.entities import (
@@ -38,7 +38,7 @@ def validate_role(role: str) -> TaskRole:
         raise ValidationError(
             f"Invalid role '{role}'. Expected one of: {', '.join(VALID_ROLES)}."
         )
-    return cleaned  # type: ignore[return-value]
+    return cleaned
 
 
 def slugify(text: str) -> str:
@@ -135,13 +135,13 @@ def append_task(
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def find_stale_claims(
     plan: Plan, ttl_minutes: int, now: datetime | None = None
 ) -> list[StaleClaim]:
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now(UTC)
     stale: list[StaleClaim] = []
     for task in plan.tasks:
         if task.status != "doing" or not task.claimed_at:
@@ -151,7 +151,7 @@ def find_stale_claims(
         except ValueError:
             continue
         if claimed.tzinfo is None:
-            claimed = claimed.replace(tzinfo=timezone.utc)
+            claimed = claimed.replace(tzinfo=UTC)
         age = int((current - claimed).total_seconds() // 60)
         if age >= ttl_minutes:
             stale.append(

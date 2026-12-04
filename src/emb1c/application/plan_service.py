@@ -6,10 +6,10 @@ from pathlib import Path
 from emb1c.application.context_service import ContextService
 from emb1c.domain.entities import (
     ContextSummary,
-    StaleClaim,
     GateResult,
     Plan,
     ProjectConfig,
+    StaleClaim,
     TaskItem,
 )
 from emb1c.domain.errors import QualityGateError, ResourceNotFoundError

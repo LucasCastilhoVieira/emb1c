@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from emb1c.application.context_service import ContextService
-from emb1c.domain.entities import PackResult, ROLE_GUIDELINES
+from emb1c.domain.entities import ROLE_GUIDELINES, PackResult
 from emb1c.domain.ports import (
     CodeScanner,
     ContextStore,

@@ -17,11 +17,14 @@ dependencies = [
 ]
 
 [project.scripts]
-emb1c = "emb1c.cli:app"
+emb1c = "emb1c.interface.cli:app"
 
 [dependency-groups]
 dev = [
+    "mypy>=2.4.1",
     "pytest>=8.2.0",
+    "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261122",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -30,3 +33,20 @@ packages = ["src/emb1c"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]
