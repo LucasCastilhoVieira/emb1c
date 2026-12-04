@@ -67,6 +67,9 @@ emb1c plan release 01 --agent kiro-1
 # Surgical token-budgeted context packing
 emb1c pack --task 01 --max-tokens 200
 
+# Run the configured checks without completing a task
+emb1c check
+
 # Complete task with quality gates (configured checks + Git scope check) and handoff.md update
 emb1c done 01 --summary "Implemented /login endpoint with tests"
 
@@ -79,7 +82,7 @@ emb1c status
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `checks` | `[]` | Shell commands run by `emb1c done`. Any non-zero exit blocks completion. |
+| `checks` | `[]` | Shell commands run by `emb1c check` and `emb1c done`. Any non-zero exit fails (and `done` blocks completion). |
 | `check_timeout` | `300` | Seconds each check may run. A check that exceeds it is killed and counts as failed. |
 | `claim_ttl_minutes` | `120` | Age after which an in-progress claim is listed as stale by `emb1c status`. |
 | `default_max_tokens` | `2000` | Default budget for `emb1c pack`. |
@@ -88,7 +91,7 @@ Stale claims are only reported. Free the task with `emb1c plan release <id> --fo
 
 ## Security
 
-`checks` in `.emb1c/config.yaml` run through the shell with your user's permissions every time you run `emb1c done`. Review that file before running `done` in a repository you did not create, especially if `.emb1c/` came from a clone or a shared archive. Use `emb1c done --skip-checks` to bypass them.
+`checks` in `.emb1c/config.yaml` run through the shell with your user's permissions every time you run `emb1c done`. Review that file before running `done` in a repository you did not create, especially if `.emb1c/` came from a clone or a shared archive. Use `emb1c done --skip-checks` to bypass them in `done`. `emb1c check` also runs them, so the same warning applies.
 
 ## Multi-agent safety
 
@@ -106,7 +109,7 @@ Stale claims are only reported. Free the task with `emb1c plan release <id> --fo
 
 `emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/index.json` (symbol names with line ranges, paths, docstring summaries for Python, JS and TS; other languages are indexed by path only). The index updates incrementally from file size and mtime.
 
-Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower unless the task mentions tests). The output has the top files with the matching symbols and their line ranges, the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
+Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower, and less so when the task mentions tests). The output has the top files with the matching symbols and their line ranges, the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
 
 `confidence` says how much to trust the result. With `low`, the brief lists candidates only, reports the task words it did not find in the code (`not_found_in_code=`), and asks for verification with grep. Tasks written in a language different from the code identifiers (for example Portuguese words over English names) match poorly. Context summaries and bodies help as a bridge when they cover the right files.
 

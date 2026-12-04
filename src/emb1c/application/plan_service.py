@@ -139,6 +139,25 @@ class PlanService:
             self._plans.save_plan(root, plan)
         return plan, task
 
+    def _run_checks(self, root: Path, config: ProjectConfig) -> tuple[list[str], list[str]]:
+        failed: list[str] = []
+        messages: list[str] = []
+        for cmd in config.checks:
+            code, output = self._runner.run(cmd, cwd=root, timeout=config.check_timeout)
+            if code != 0:
+                failed.append(cmd)
+                lines = output.splitlines()
+                tail = lines[-1] if lines else f"exit code {code}"
+                messages.append(f"Check failed: `{cmd}` ({tail})")
+        return failed, messages
+
+    def run_checks(self, root: Path) -> tuple[int, GateResult]:
+        config = self._workspace.load_config(root)
+        failed, messages = self._run_checks(root, config)
+        return len(config.checks), GateResult(
+            passed=not failed, failed_checks=failed, messages=messages
+        )
+
     def _evaluate_gates(
         self,
         root: Path,
@@ -147,18 +166,12 @@ class PlanService:
         skip_checks: bool,
         allow_extra_files: bool,
     ) -> GateResult:
-        failed_checks: list[str] = []
         out_of_scope: list[str] = []
+        failed_checks: list[str] = []
         messages: list[str] = []
 
         if not skip_checks and config.checks:
-            for cmd in config.checks:
-                code, output = self._runner.run(cmd, cwd=root, timeout=config.check_timeout)
-                if code != 0:
-                    failed_checks.append(cmd)
-                    lines = output.splitlines()
-                    tail = lines[-1] if lines else f"exit code {code}"
-                    messages.append(f"Check failed: `{cmd}` ({tail})")
+            failed_checks, messages = self._run_checks(root, config)
 
         if not allow_extra_files and task.files:
             changed = self._git.changed_files(root)

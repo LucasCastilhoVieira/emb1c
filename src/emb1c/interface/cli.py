@@ -354,6 +354,42 @@ def plan_release(
     )
 
 
+@app.command(help="Run the checks from config.yaml without completing any task.")
+def check(
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        total, gate = container.plan.run_checks(root)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    if total == 0:
+        render_message(
+            "No checks configured in .emb1c/config.yaml.",
+            details={"root": str(root), "checks": 0},
+            mode=mode,
+        )
+        return
+    if not gate.passed:
+        render_message(
+            f"{len(gate.failed_checks)} of {total} check(s) failed.",
+            details={
+                "root": str(root),
+                "checks": total,
+                "failed_checks": gate.failed_checks,
+                "reasons": gate.messages,
+            },
+            mode=mode,
+            ok=False,
+        )
+        raise typer.Exit(code=1)
+    render_message(f"All {total} check(s) passed.", details={"root": str(root), "checks": total}, mode=mode)
+
+
 @app.command(help="Run quality gates, mark task done, and update handoff.md.")
 def done(
     task_id: str = typer.Argument(..., help="Completed task ID (e.g. 01)."),

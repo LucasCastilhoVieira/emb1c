@@ -8,7 +8,7 @@ END_MARKER = "<!-- emb1c:end -->"
 PROTOCOL_BLOCK = f"""{START_MARKER}
 # emb1c
 Before searching or reading code for a task, run `emb1c brief "<task in plain words>" --plain`. It lists the likely files with line ranges, plus scoped rules and context. Trust `confidence=high`; with `low`, verify with grep.
-Optional tracking: `emb1c plan create "<title>" --quick --file <paths>`, then `emb1c done 01 --summary "..."` (runs checks and the scope gate).
+Before finishing, run `emb1c check` (the project's configured checks, such as the test suite). Optional tracking: `emb1c plan create "<title>" --quick --file <paths>`, then `emb1c done 01 --summary "..."`.
 Save durable notes with `emb1c context add <topic> --summary "..." --covers <file>` and `emb1c rule add --scope "<glob>" "..."`.
 {END_MARKER}"""
 

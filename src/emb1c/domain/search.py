@@ -28,6 +28,7 @@ DOC_WEIGHT = 1.0
 CONTEXT_BONUS_WEIGHT = 2.0
 SAME_SYMBOL_WEIGHT = 1.5
 TEST_FILE_FACTOR = 0.5
+TEST_FILE_FACTOR_WHEN_MENTIONED = 0.8
 _TEST_DIRS = frozenset({"test", "tests", "testing", "__tests__", "spec", "specs"})
 MAX_SYMBOLS_PER_FILE = 3
 
@@ -206,7 +207,9 @@ def search(
     idf = {t: math.log(1 + (total - doc_freq[t] + 0.5) / (doc_freq[t] + 0.5)) for t in known}
     idf_mass = sum(idf.values())
     bonuses = context_bonus or {}
-    wants_tests = "test" in query_terms
+    test_factor = (
+        TEST_FILE_FACTOR_WHEN_MENTIONED if "test" in query_terms else TEST_FILE_FACTOR
+    )
 
     candidates: list[Candidate] = []
     for path, tokens in per_file.items():
@@ -230,8 +233,8 @@ def search(
             best_symbols, together = _best_symbols(tokens, matched)
             if len(together) >= 2:
                 score += SAME_SYMBOL_WEIGHT * sum(idf[t] for t in together)
-        if not wants_tests and is_test_path(path):
-            score *= TEST_FILE_FACTOR
+        if is_test_path(path):
+            score *= test_factor
         score += bonuses.get(path, 0.0)
         candidates.append(
             Candidate(

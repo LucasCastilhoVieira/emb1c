@@ -73,6 +73,7 @@ class BriefService:
                 bodies[doc.topic] = doc.body
 
         content, tokens, truncated = self._assemble(
+            checks=len(config.checks),
             confidence=confidence,
             files=files,
             unknown=outcome.unknown_terms,
@@ -107,6 +108,7 @@ class BriefService:
 
     @staticmethod
     def _assemble(
+        checks: int,
         confidence: str,
         files: list[BriefFile],
         unknown: list[str],
@@ -129,6 +131,8 @@ class BriefService:
             lines.append(
                 f"not_found_in_code={','.join(unknown)} (search with identifier-style words)"
             )
+        if checks:
+            lines.append("before_finishing=run `emb1c check` (project checks configured)")
         sections = ["\n".join(lines)]
 
         if rules:
