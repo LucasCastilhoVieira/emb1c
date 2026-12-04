@@ -386,3 +386,8 @@ def test_session_and_prompt_hooks_warn_when_plan_pending_approval(tmp_path: Path
     prompt_out = _run("prompt", "kiro", {"cwd": str(tmp_path), "prompt": TASK})
     assert "APPROVAL REQUIRED:" in prompt_out.stdout
     assert "emb1c plan approve --plan p" in prompt_out.stdout
+
+    short_start = _run("prompt", "antigravity", {"cwd": str(tmp_path), "lastUserInput": "pode começar"})
+    short_msg = json.loads(short_start.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "APPROVAL REQUIRED:" in short_msg
+    assert "emb1c plan next --claim" in short_msg

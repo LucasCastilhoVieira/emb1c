@@ -60,7 +60,7 @@ def test_init_antigravity_merges_with_existing_hooks(tmp_path: Path, monkeypatch
     entry = data["emb1c"]
     assert entry["SessionStart"][0]["command"] == "emb1c hook session --agent antigravity"
     assert entry["PreInvocation"][0]["command"] == "emb1c hook prompt --agent antigravity"
-    assert "PreToolUse" not in entry
+    assert entry["PreToolUse"][0]["hooks"][0]["command"] == "emb1c hook pre-write --agent antigravity"
 
 
 def test_init_antigravity_skips_invalid_json(tmp_path: Path, monkeypatch) -> None:

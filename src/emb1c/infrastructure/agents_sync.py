@@ -18,7 +18,7 @@ def build_protocol_block(language: str = "en") -> str:
             START_MARKER,
             "# emb1c",
             "If `PreInvocation` had `confidence != high` or relevant `not_found_in_code` (or no auto-brief), run `emb1c brief \"<english/identifier keywords>\" --plain` before reading/grepping files.",
-            "If editing 3+ files or refactoring, run `emb1c plan create \"<title>\" --quick --file <paths>` first and `emb1c done 01 --summary \"...\"` at the end; if `require_approval: true`, STOP after `plan create` and wait for `emb1c plan approve` before editing; always run `emb1c check`.",
+            "If editing 3+ files or refactoring, run `emb1c plan create \"<title>\" --quick --file <paths>` first and `emb1c done 01 --summary \"...\"` at the end; if `require_approval: true`, STOP after `plan create` and, even if the user says to start, verify `emb1c plan next --claim <agent>` succeeds (`emb1c plan approve` ran) before editing; always run `emb1c check`.",
             lang_line,
             END_MARKER,
         ]

@@ -53,6 +53,9 @@ def _antigravity_entry() -> dict[str, Any]:
         "enabled": True,
         "SessionStart": [handler("session")],
         "PreInvocation": [handler("prompt")],
+        "PreToolUse": [
+            {"matcher": "write_file|edit_file|write_to_file", "hooks": [handler("pre-write")]}
+        ],
         "PostToolUse": [
             {"matcher": "write_file|edit_file|write_to_file", "hooks": [handler("log")]}
         ],

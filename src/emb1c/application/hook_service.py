@@ -54,12 +54,17 @@ class HookService:
             if self._state.load_marker(root) == digest:
                 return ""
             self._state.save_marker(root, digest)
+        approval_note = self._pending_approval_note(root)
         if not self._looks_like_task(text):
+            if approval_note:
+                self._state.append_usage(
+                    root, {"event": "prompt", "injected": True, "why": "pending-approval"}
+                )
+                return approval_note
             return ""
         if self._index_store.load_index(root) is None:
             self._state.append_usage(root, {"event": "prompt", "injected": True, "why": "no-index"})
             output = ACTION_REQUIRED_NO_INDEX
-            approval_note = self._pending_approval_note(root)
             if approval_note:
                 output += "\n\n" + approval_note
             return output
@@ -97,8 +102,9 @@ class HookService:
         if not pending:
             return None
         return (
-            f"APPROVAL REQUIRED: Active plan '{pending[-1]}' is pending approval. "
-            f"Do not edit code until the user runs `emb1c plan approve --plan {pending[-1]}`."
+            f"APPROVAL REQUIRED: Active plan '{pending[-1]}' is NOT approved yet. "
+            f"Even if the user asked to start, do NOT edit any code until you verify approval with "
+            f"`emb1c plan next --claim <agent>` or the user runs `emb1c plan approve --plan {pending[-1]}`."
         )
 
     def stash_prompt(self, root: Path, prompt: str) -> None:
