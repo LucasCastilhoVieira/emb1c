@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+from emb1c.domain.entities import ContextDoc, ContextSummary, StaleStatus
+from emb1c.domain.errors import ResourceNotFoundError
+from emb1c.domain.ports import ContextStore, FileHasher, WorkspaceStore
+from emb1c.domain.rules import validate_topic
+
+
+class ContextService:
+    def __init__(
+        self,
+        workspace: WorkspaceStore,
+        contexts: ContextStore,
+        hasher: FileHasher,
+    ) -> None:
+        self._workspace = workspace
+        self._contexts = contexts
+        self._hasher = hasher
+
+    def check_staleness(self, root: Path, doc: ContextDoc) -> StaleStatus:
+        if not doc.covers:
+            return StaleStatus(status="OK")
+
+        changed: list[str] = []
+        missing: list[str] = []
+
+        for rel_path in doc.covers:
+            target = root / rel_path
+            if not self._workspace.file_exists(target):
+                missing.append(rel_path)
+                continue
+            expected = doc.hashes.get(rel_path)
+            if expected != self._hasher.compute_hash(target):
+                changed.append(rel_path)
+
+        if missing:
+            return StaleStatus(status="MISSING", changed_files=changed, missing_files=missing)
+        if changed:
+            return StaleStatus(status="STALE", changed_files=changed)
+        return StaleStatus(status="OK")
+
+    def list_with_status(self, root: Path) -> list[ContextSummary]:
+        docs = self._contexts.list_contexts(root)
+        summaries: list[ContextSummary] = []
+        for doc in docs:
+            stale = self.check_staleness(root, doc)
+            summaries.append(
+                ContextSummary(
+                    topic=doc.topic,
+                    summary=doc.summary,
+                    status=stale.status,
+                    covers=doc.covers,
+                    changed_files=stale.changed_files,
+                    missing_files=stale.missing_files,
+                    updated_at=doc.updated_at,
+                )
+            )
+        return summaries
+
+    def add(
+        self,
+        root: Path,
+        topic: str,
+        summary: str,
+        covers: list[str],
+        body: str = "",
+        body_file: Path | None = None,
+    ) -> tuple[ContextDoc, Path, list[str]]:
+        slug = validate_topic(topic)
+
+        final_body = body
+        if body_file is not None:
+            if not self._workspace.file_exists(body_file):
+                raise ResourceNotFoundError(f"Body file not found: '{body_file}'.")
+            final_body = self._workspace.read_text_file(body_file)
+
+        normalized_covers = [self._workspace.normalize_rel_path(root, c) for c in covers]
+        hashes, missing = self._hasher.hash_files(root, normalized_covers)
+
+        doc = ContextDoc(
+            topic=slug,
+            summary=summary.strip(),
+            covers=normalized_covers,
+            hashes=hashes,
+            updated_at=date.today().isoformat(),
+            body=final_body,
+        )
+        saved_path = self._contexts.save_context(root, doc)
+        return doc, saved_path, missing
+
+    def show(self, root: Path, topic: str) -> tuple[ContextDoc, StaleStatus]:
+        doc = self._contexts.load_context(root, topic)
+        stale = self.check_staleness(root, doc)
+        return doc, stale

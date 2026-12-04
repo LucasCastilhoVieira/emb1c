@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from emb1c.domain.entities import (
+    ROLE_GUIDELINES,
+    ContextDoc,
+    Plan,
+    ProjectConfig,
+    ScopedRule,
+    TaskItem,
+)
+from emb1c.domain.errors import (
+    ResourceNotFoundError,
+    ValidationError,
+    WorkspaceNotInitializedError,
+)
+from emb1c.domain.rules import slugify, validate_topic
+
+EMB1C_DIR = ".emb1c"
+CONTEXT_DIR = "general-context"
+PLANS_DIR = "plans"
+CONFIG_FILE = "config.yaml"
+RULES_FILE = "rules.yaml"
+INDEX_FILE = "INDEX.md"
+PLAN_FILE = "plan.json"
+HANDOFF_FILE = "handoff.md"
+
+
+def find_project_root(start: Path | None = None) -> Path:
+    current = (start or Path.cwd()).resolve()
+    for directory in [current, *current.parents]:
+        if (directory / EMB1C_DIR).is_dir():
+            return directory
+    for directory in [current, *current.parents]:
+        if (directory / ".git").exists():
+            return directory
+    return current
+
+
+class FileSystemStore:
+    def _emb1c_dir(self, root: Path) -> Path:
+        return root / EMB1C_DIR
+
+    def _context_dir(self, root: Path) -> Path:
+        return self._emb1c_dir(root) / CONTEXT_DIR
+
+    def _plans_dir(self, root: Path) -> Path:
+        return self._emb1c_dir(root) / PLANS_DIR
+
+    def _ensure_initialized(self, root: Path) -> None:
+        if not self._emb1c_dir(root).is_dir():
+            raise WorkspaceNotInitializedError(
+                f"Directory '{EMB1C_DIR}/' not found in '{root}'. Run 'emb1c init' first."
+            )
+
+    def normalize_rel_path(self, root: Path, raw_path: str) -> str:
+        candidate = Path(raw_path)
+        if candidate.is_absolute():
+            try:
+                return candidate.resolve().relative_to(root.resolve()).as_posix()
+            except ValueError:
+                return candidate.as_posix()
+        return candidate.as_posix().lstrip("./")
+
+    def read_text_file(self, path: Path) -> str:
+        return path.read_text(encoding="utf-8", errors="replace")
+
+    def file_exists(self, path: Path) -> bool:
+        return path.is_file()
+
+    def init_workspace(self, root: Path) -> list[Path]:
+        created: list[Path] = []
+        emb1c_dir = self._emb1c_dir(root)
+        context_dir = self._context_dir(root)
+        plans_dir = self._plans_dir(root)
+
+        for directory in (emb1c_dir, context_dir, plans_dir):
+            if not directory.exists():
+                directory.mkdir(parents=True, exist_ok=True)
+                created.append(directory)
+
+        config_path = emb1c_dir / CONFIG_FILE
+        if not config_path.exists():
+            config = ProjectConfig()
+            config_path.write_text(
+                yaml.safe_dump(config.model_dump(), sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
+            created.append(config_path)
+
+        rules_path = emb1c_dir / RULES_FILE
+        if not rules_path.exists():
+            rules_path.write_text("rules: []\n", encoding="utf-8")
+            created.append(rules_path)
+
+        index_path = context_dir / INDEX_FILE
+        if not index_path.exists():
+            self._rebuild_context_index(root)
+            created.append(index_path)
+
+        return created
+
+    def load_config(self, root: Path) -> ProjectConfig:
+        config_path = self._emb1c_dir(root) / CONFIG_FILE
+        if not config_path.is_file():
+            return ProjectConfig()
+        data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        return ProjectConfig.model_validate(data)
+
+    def save_context(self, root: Path, doc: ContextDoc) -> Path:
+        self._ensure_initialized(root)
+        doc.topic = validate_topic(doc.topic)
+        context_dir = self._context_dir(root)
+        context_dir.mkdir(parents=True, exist_ok=True)
+        target = context_dir / f"{doc.topic}.md"
+        target.write_text(self._serialize_context(doc), encoding="utf-8")
+        self._rebuild_context_index(root)
+        return target
+
+    def load_context(self, root: Path, topic: str) -> ContextDoc:
+        self._ensure_initialized(root)
+        slug = validate_topic(topic)
+        target = self._context_dir(root) / f"{slug}.md"
+        if not target.is_file():
+            raise ResourceNotFoundError(f"Context '{slug}' not found at '{target}'.")
+        return self._parse_context(target)
+
+    def list_contexts(self, root: Path) -> list[ContextDoc]:
+        self._ensure_initialized(root)
+        context_dir = self._context_dir(root)
+        if not context_dir.is_dir():
+            return []
+        docs: list[ContextDoc] = []
+        for path in sorted(context_dir.glob("*.md")):
+            if path.name.lower() == INDEX_FILE.lower():
+                continue
+            docs.append(self._parse_context(path))
+        return docs
+
+    def _serialize_context(self, doc: ContextDoc) -> str:
+        frontmatter = {
+            "topic": doc.topic,
+            "summary": doc.summary,
+            "covers": doc.covers,
+            "hashes": doc.hashes,
+            "updated_at": doc.updated_at,
+        }
+        fm_yaml = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True).strip()
+        body = doc.body.strip()
+        if body:
+            return f"---\n{fm_yaml}\n---\n\n{body}\n"
+        return f"---\n{fm_yaml}\n---\n"
+
+    def _parse_context(self, path: Path) -> ContextDoc:
+        text = path.read_text(encoding="utf-8")
+        if not text.startswith("---\n"):
+            raise ValidationError(f"Context file missing YAML frontmatter: {path}")
+
+        parts = text.split("\n---\n", 1)
+        if len(parts) != 2:
+            if text.endswith("\n---") or text.endswith("\n---\n"):
+                fm_raw = text[4:].rsplit("---", 1)[0]
+                body = ""
+            else:
+                raise ValidationError(f"Malformed YAML frontmatter in: {path}")
+        else:
+            fm_raw = parts[0][4:]
+            body = parts[1].strip()
+
+        data = yaml.safe_load(fm_raw) or {}
+        data.setdefault("topic", path.stem)
+        data["body"] = body
+        return ContextDoc.model_validate(data)
+
+    def _rebuild_context_index(self, root: Path) -> Path:
+        context_dir = self._context_dir(root)
+        context_dir.mkdir(parents=True, exist_ok=True)
+        index_path = context_dir / INDEX_FILE
+
+        docs = self.list_contexts(root) if self._emb1c_dir(root).is_dir() else []
+        lines = [
+            "# General Context Index",
+            "",
+            "Run `emb1c context show <topic>` to load only the context you need.",
+            "",
+        ]
+        if not docs:
+            lines.append("_No context documents yet. Run `emb1c context add <topic>`._")
+        else:
+            for doc in docs:
+                covers = f" (covers: {', '.join(doc.covers)})" if doc.covers else ""
+                lines.append(f"- `{doc.topic}`: {doc.summary}{covers}")
+
+        index_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return index_path
+
+    def save_plan(self, root: Path, plan: Plan) -> Path:
+        self._ensure_initialized(root)
+        plan_dir = self._plans_dir(root) / plan.slug
+        plan_dir.mkdir(parents=True, exist_ok=True)
+
+        plan_json = plan_dir / PLAN_FILE
+        plan_json.write_text(
+            json.dumps(plan.model_dump(), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        if plan.mode == "quick" and plan.tasks:
+            (plan_dir / "TASK.md").write_text(
+                self._render_task_markdown(plan.tasks[0]), encoding="utf-8"
+            )
+        else:
+            tasks_dir = plan_dir / "tasks"
+            tasks_dir.mkdir(parents=True, exist_ok=True)
+            for task in plan.tasks:
+                filename = f"{task.id}-{slugify(task.title)}.md"
+                (tasks_dir / filename).write_text(
+                    self._render_task_markdown(task), encoding="utf-8"
+                )
+
+        self._write_handoff(root, plan)
+        return plan_json
+
+    def list_plans(self, root: Path) -> list[Plan]:
+        self._ensure_initialized(root)
+        plans_dir = self._plans_dir(root)
+        if not plans_dir.is_dir():
+            return []
+        plans: list[Plan] = []
+        for plan_file in sorted(plans_dir.glob(f"*/{PLAN_FILE}")):
+            data = json.loads(plan_file.read_text(encoding="utf-8"))
+            plans.append(Plan.model_validate(data))
+        return plans
+
+    def load_plan(self, root: Path, slug: str | None = None) -> Plan:
+        self._ensure_initialized(root)
+        if slug:
+            plan_file = self._plans_dir(root) / slug / PLAN_FILE
+            if not plan_file.is_file():
+                raise ResourceNotFoundError(f"Plan '{slug}' not found at '{plan_file}'.")
+            return Plan.model_validate(json.loads(plan_file.read_text(encoding="utf-8")))
+
+        plans = self.list_plans(root)
+        if not plans:
+            raise ResourceNotFoundError(
+                "No plans found in '.emb1c/plans/'. Create one with 'emb1c plan create \"...\"'."
+            )
+        active = [p for p in plans if any(t.status != "done" for t in p.tasks)]
+        return active[-1] if active else plans[-1]
+
+    def _render_task_markdown(self, task: TaskItem) -> str:
+        owner = f" (owner: `{task.owner}`)" if task.owner else ""
+        deps = ", ".join(task.depends_on) if task.depends_on else "none"
+        files = ", ".join(f"`{f}`" for f in task.files) if task.files else "tbd"
+        lines = [
+            f"# {task.id} — {task.title}",
+            "",
+            f"- **Role:** `{task.role}` — {ROLE_GUIDELINES[task.role]}",
+            f"- **Status:** `{task.status}`{owner}",
+            f"- **Depends on:** {deps}",
+            f"- **Files:** {files}",
+            "",
+            "## Acceptance Criteria",
+        ]
+        if task.criteria:
+            mark = "x" if task.status == "done" else " "
+            lines.extend(f"- [{mark}] {c}" for c in task.criteria)
+        else:
+            lines.append("- [ ] Satisfy the task objective.")
+
+        if task.summary:
+            lines.extend(["", "## Delivery Summary", task.summary])
+
+        return "\n".join(lines) + "\n"
+
+    def _write_handoff(self, root: Path, plan: Plan) -> Path:
+        plan_dir = self._plans_dir(root) / plan.slug
+        handoff_path = plan_dir / HANDOFF_FILE
+
+        done_tasks = [t for t in plan.tasks if t.status == "done"]
+        doing_tasks = [t for t in plan.tasks if t.status == "doing"]
+        todo_tasks = [t for t in plan.tasks if t.status == "todo"]
+
+        lines = [
+            f"# Handoff — {plan.title} (`{plan.slug}`)",
+            "",
+            f"Progress: **{len(done_tasks)}/{len(plan.tasks)}** completed | mode: `{plan.mode}`",
+            "",
+        ]
+        if done_tasks:
+            lines.append("## Completed")
+            for t in done_tasks:
+                summary = f" — {t.summary}" if t.summary else ""
+                lines.append(f"- `{t.id}` [{t.role}] {t.title}{summary}")
+            lines.append("")
+
+        if doing_tasks:
+            lines.append("## In Progress")
+            for t in doing_tasks:
+                owner = f" (owner: `{t.owner}`)" if t.owner else ""
+                lines.append(f"- `{t.id}` [{t.role}] {t.title}{owner}")
+            lines.append("")
+
+        if todo_tasks:
+            lines.append("## Pending")
+            for t in todo_tasks:
+                deps = f" (depends: {', '.join(t.depends_on)})" if t.depends_on else ""
+                lines.append(f"- `{t.id}` [{t.role}] {t.title}{deps}")
+            lines.append("")
+
+        handoff_path.write_text("\n".join(lines), encoding="utf-8")
+        return handoff_path
+
+    def load_rules(self, root: Path) -> list[ScopedRule]:
+        self._ensure_initialized(root)
+        rules_path = self._emb1c_dir(root) / RULES_FILE
+        if not rules_path.is_file():
+            return []
+        data = yaml.safe_load(rules_path.read_text(encoding="utf-8")) or {}
+        raw_rules = data.get("rules", []) if isinstance(data, dict) else []
+        return [ScopedRule.model_validate(item) for item in raw_rules]
+
+    def save_rules(self, root: Path, rules: list[ScopedRule]) -> Path:
+        self._ensure_initialized(root)
+        rules_path = self._emb1c_dir(root) / RULES_FILE
+        payload = {"rules": [r.model_dump() for r in rules]}
+        rules_path.write_text(
+            yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        return rules_path

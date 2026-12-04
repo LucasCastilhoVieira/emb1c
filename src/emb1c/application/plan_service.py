@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+from emb1c.application.context_service import ContextService
+from emb1c.domain.entities import (
+    ContextSummary,
+    GateResult,
+    Plan,
+    ProjectConfig,
+    TaskItem,
+)
+from emb1c.domain.errors import QualityGateError, ResourceNotFoundError
+from emb1c.domain.ports import CommandRunner, GitInspector, PlanStore, WorkspaceStore
+from emb1c.domain.rules import (
+    append_task,
+    claim_task_entity,
+    complete_task_entity,
+    find_next_available_task,
+    get_task,
+    slugify,
+    validate_role,
+)
+
+
+class PlanService:
+    def __init__(
+        self,
+        workspace: WorkspaceStore,
+        plans: PlanStore,
+        git: GitInspector,
+        runner: CommandRunner,
+        contexts: ContextService,
+    ) -> None:
+        self._workspace = workspace
+        self._plans = plans
+        self._git = git
+        self._runner = runner
+        self._contexts = contexts
+
+    def create_plan(
+        self,
+        root: Path,
+        title: str,
+        quick: bool = False,
+        slug: str | None = None,
+        role: str = "coder",
+        files: list[str] | None = None,
+        criteria: list[str] | None = None,
+    ) -> tuple[Plan, Path]:
+        valid_role = validate_role(role)
+        plan_slug = slugify(slug) if slug else f"{date.today().strftime('%Y-%m')}-{slugify(title)}"
+
+        tasks: list[TaskItem] = []
+        if quick:
+            tasks.append(
+                TaskItem(
+                    id="01",
+                    title=title.strip(),
+                    role=valid_role,
+                    files=[self._workspace.normalize_rel_path(root, f) for f in (files or [])],
+                    criteria=list(criteria or []),
+                )
+            )
+
+        plan = Plan(
+            slug=plan_slug,
+            title=title.strip(),
+            mode="quick" if quick else "full",
+            tasks=tasks,
+        )
+        saved_path = self._plans.save_plan(root, plan)
+        return plan, saved_path
+
+    def add_task(
+        self,
+        root: Path,
+        title: str,
+        plan_slug: str | None = None,
+        role: str = "coder",
+        depends: list[str] | None = None,
+        files: list[str] | None = None,
+        criteria: list[str] | None = None,
+    ) -> tuple[Plan, TaskItem]:
+        valid_role = validate_role(role)
+        plan = self._plans.load_plan(root, plan_slug)
+        normalized_files = [self._workspace.normalize_rel_path(root, f) for f in (files or [])]
+        normalized_deps = [d.zfill(2) if d.isdigit() else d for d in (depends or [])]
+
+        task = append_task(
+            plan,
+            title=title,
+            role=valid_role,
+            depends_on=normalized_deps,
+            files=normalized_files,
+            criteria=list(criteria or []),
+        )
+        self._plans.save_plan(root, plan)
+        return plan, task
+
+    def next_task(
+        self,
+        root: Path,
+        plan_slug: str | None = None,
+        claim_agent: str | None = None,
+    ) -> tuple[Plan, TaskItem | None, str | None]:
+        plan = self._plans.load_plan(root, plan_slug)
+        task, reason = find_next_available_task(plan)
+        if task is None:
+            return plan, None, reason
+
+        if claim_agent:
+            task = claim_task_entity(plan, task.id, claim_agent)
+            self._plans.save_plan(root, plan)
+
+        return plan, task, None
+
+    def _evaluate_gates(
+        self,
+        root: Path,
+        config: ProjectConfig,
+        task: TaskItem,
+        skip_checks: bool,
+        allow_extra_files: bool,
+    ) -> GateResult:
+        failed_checks: list[str] = []
+        out_of_scope: list[str] = []
+        messages: list[str] = []
+
+        if not skip_checks and config.checks:
+            for cmd in config.checks:
+                code, output = self._runner.run(cmd, cwd=root)
+                if code != 0:
+                    failed_checks.append(cmd)
+                    lines = output.splitlines()
+                    tail = lines[-1] if lines else f"exit code {code}"
+                    messages.append(f"Check failed: `{cmd}` ({tail})")
+
+        if not allow_extra_files and task.files:
+            changed = self._git.changed_files(root)
+            if changed is not None:
+                allowed = set(task.files)
+                out_of_scope = [f for f in changed if f not in allowed]
+                if out_of_scope:
+                    messages.append(
+                        "Files modified outside task scope: " + ", ".join(out_of_scope)
+                    )
+
+        return GateResult(
+            passed=not failed_checks and not out_of_scope,
+            failed_checks=failed_checks,
+            out_of_scope_files=out_of_scope,
+            messages=messages,
+        )
+
+    def complete_task(
+        self,
+        root: Path,
+        task_id: str,
+        summary: str,
+        plan_slug: str | None = None,
+        skip_checks: bool = False,
+        allow_extra_files: bool = False,
+    ) -> tuple[Plan, TaskItem, TaskItem | None]:
+        plan = self._plans.load_plan(root, plan_slug)
+        task = get_task(plan, task_id)
+        config = self._workspace.load_config(root)
+
+        gate = self._evaluate_gates(
+            root,
+            config,
+            task,
+            skip_checks=skip_checks,
+            allow_extra_files=allow_extra_files,
+        )
+        if not gate.passed:
+            raise QualityGateError(
+                f"Quality gate blocked completion of task '{task.id}'.",
+                failed_checks=gate.failed_checks,
+                out_of_scope_files=gate.out_of_scope_files,
+                reasons=gate.messages,
+            )
+
+        complete_task_entity(plan, task.id, summary)
+        self._plans.save_plan(root, plan)
+        nxt, _ = find_next_available_task(plan)
+        return plan, task, nxt
+
+    def get_status(
+        self, root: Path, plan_slug: str | None = None
+    ) -> tuple[Plan | None, list[ContextSummary]]:
+        contexts = self._contexts.list_with_status(root)
+        try:
+            plan = self._plans.load_plan(root, plan_slug)
+        except ResourceNotFoundError:
+            plan = None
+        return plan, contexts

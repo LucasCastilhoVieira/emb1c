@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+TaskRole = Literal["architect", "coder", "tester", "reviewer"]
+TaskStatus = Literal["todo", "doing", "done"]
+PlanMode = Literal["full", "quick"]
+StaleState = Literal["OK", "STALE", "MISSING"]
+
+VALID_ROLES: tuple[TaskRole, ...] = ("architect", "coder", "tester", "reviewer")
+
+ROLE_GUIDELINES: dict[TaskRole, str] = {
+    "architect": "Focus on design, contracts, and task breakdown. Avoid production code beyond interfaces or schemas.",
+    "coder": "Implement only the files and criteria listed in this task. Do not modify out-of-scope modules.",
+    "tester": "Write and run tests covering acceptance criteria and edge cases. Avoid changing production logic unless required.",
+    "reviewer": "Critically review the diff against acceptance criteria for bugs and regressions. Do not add new features.",
+}
+
+
+class ProjectConfig(BaseModel):
+    version: int = 1
+    checks: list[str] = Field(default_factory=list)
+    default_max_tokens: int = 2000
+    ignore: list[str] = Field(
+        default_factory=lambda: [
+            ".git",
+            ".venv",
+            "node_modules",
+            "__pycache__",
+            "dist",
+            "build",
+            ".emb1c",
+        ]
+    )
+
+
+class ContextDoc(BaseModel):
+    topic: str
+    summary: str
+    covers: list[str] = Field(default_factory=list)
+    hashes: dict[str, str] = Field(default_factory=dict)
+    updated_at: str = Field(default_factory=lambda: date.today().isoformat())
+    body: str = ""
+
+
+class StaleStatus(BaseModel):
+    status: StaleState
+    changed_files: list[str] = Field(default_factory=list)
+    missing_files: list[str] = Field(default_factory=list)
+
+
+class ContextSummary(BaseModel):
+    topic: str
+    summary: str
+    status: StaleState
+    covers: list[str] = Field(default_factory=list)
+    changed_files: list[str] = Field(default_factory=list)
+    missing_files: list[str] = Field(default_factory=list)
+    updated_at: str
+
+
+class TaskItem(BaseModel):
+    id: str
+    title: str
+    role: TaskRole = "coder"
+    status: TaskStatus = "todo"
+    depends_on: list[str] = Field(default_factory=list)
+    files: list[str] = Field(default_factory=list)
+    criteria: list[str] = Field(default_factory=list)
+    owner: str | None = None
+    summary: str = ""
+    completed_at: str | None = None
+
+
+class Plan(BaseModel):
+    slug: str
+    title: str
+    mode: PlanMode = "full"
+    created_at: str = Field(default_factory=lambda: date.today().isoformat())
+    tasks: list[TaskItem] = Field(default_factory=list)
+
+
+class GateResult(BaseModel):
+    passed: bool
+    failed_checks: list[str] = Field(default_factory=list)
+    out_of_scope_files: list[str] = Field(default_factory=list)
+    messages: list[str] = Field(default_factory=list)
+
+
+class ScopedRule(BaseModel):
+    id: str
+    scope: str
+    text: str
+    created_at: str = Field(default_factory=lambda: date.today().isoformat())
+
+
+class PackResult(BaseModel):
+    plan: str
+    task_id: str
+    content: str
+    pack_tokens: int
+    raw_tokens: int
+    saved_pct: float
+    max_tokens: int
+    included_contexts: list[str] = Field(default_factory=list)
+    stale_contexts: list[str] = Field(default_factory=list)
+    matched_rules: list[str] = Field(default_factory=list)
+    skeleton_files: list[str] = Field(default_factory=list)
+    truncated_sections: list[str] = Field(default_factory=list)
+
+
+class ScanReport(BaseModel):
+    root: str
+    stack: list[str]
+    total_files: int
+    shown_files: int
+    truncated: bool
+    by_extension: dict[str, int]
+    files: list[str]

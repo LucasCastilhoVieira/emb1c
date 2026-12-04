@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import typer
+
+from emb1c import __version__
+from emb1c.domain.errors import Emb1cError, QualityGateError
+from emb1c.infrastructure.fs_store import find_project_root
+from emb1c.interface.container import build_container
+from emb1c.interface.output import (
+    OutputMode,
+    render_context_doc,
+    render_context_list,
+    render_message,
+    render_pack,
+    render_rules_list,
+    render_scan,
+    render_skeleton,
+    render_status,
+    render_task_brief,
+    resolve_output_mode,
+)
+
+app = typer.Typer(
+    name="emb1c",
+    help="Zero-LLM CLI for AI coding agent orchestration, shared memory (.emb1c/), and token-budgeted context packing.",
+    no_args_is_help=True,
+)
+context_app = typer.Typer(
+    name="context",
+    help="Manage shared project memory in .emb1c/general-context/.",
+    no_args_is_help=True,
+)
+plan_app = typer.Typer(
+    name="plan",
+    help="Create plans, manage tasks, and coordinate multi-agents (--claim).",
+    no_args_is_help=True,
+)
+rule_app = typer.Typer(
+    name="rule",
+    help="Manage path-scoped rules and pitfalls in .emb1c/rules.yaml.",
+    no_args_is_help=True,
+)
+app.add_typer(context_app, name="context")
+app.add_typer(plan_app, name="plan")
+app.add_typer(rule_app, name="rule")
+
+
+def _fail(exc: Emb1cError, mode: OutputMode) -> None:
+    if isinstance(exc, QualityGateError):
+        render_message(
+            str(exc),
+            details={
+                "failed_checks": exc.failed_checks,
+                "out_of_scope_files": exc.out_of_scope_files,
+                "reasons": exc.reasons,
+            },
+            mode=mode,
+            ok=False,
+        )
+    else:
+        render_message(str(exc), mode=mode, ok=False)
+    raise typer.Exit(code=1)
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        print(f"emb1c {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        help="Show emb1c version.",
+        callback=_version_callback,
+        is_eager=True,
+    ),
+) -> None:
+    return
+
+
+@app.command(help="Initialize .emb1c/ workspace and sync AGENTS.md.")
+def init(
+    no_sync: bool = typer.Option(False, "--no-sync", help="Skip generating or updating AGENTS.md."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = Path.cwd().resolve()
+    details = container.workspace.init(root, sync_agents=not no_sync)
+    render_message("Workspace .emb1c initialized.", details=details, mode=mode)
+
+
+@app.command(help="Create or update the compact emb1c protocol in AGENTS.md.")
+def sync(
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    agents_path, action = container.workspace.sync(root)
+    render_message(
+        f"AGENTS.md synced ({action}).",
+        details={"path": str(agents_path), "action": action},
+        mode=mode,
+    )
+
+
+@context_app.command("list")
+def context_list(
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        items = container.context.list_with_status(find_project_root())
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_context_list(items, mode=mode)
+
+
+@context_app.command("add")
+def context_add(
+    topic: str = typer.Argument(..., help="Context topic slug (e.g. api-rules, auth-flow)."),
+    summary: str = typer.Option(..., "--summary", "-s", help="One-line summary for INDEX.md."),
+    covers: list[str] = typer.Option(
+        [], "--covers", "-c", help="Covered source file path (repeatable)."
+    ),
+    body: str = typer.Option("", "--body", "-b", help="Markdown body content."),
+    body_file: Optional[Path] = typer.Option(
+        None, "--body-file", help="Read markdown body from a file."
+    ),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        doc, saved_path, missing = container.context.add(
+            root=root,
+            topic=topic,
+            summary=summary,
+            covers=covers,
+            body=body,
+            body_file=body_file,
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    details: dict[str, object] = {
+        "topic": doc.topic,
+        "path": saved_path.relative_to(root).as_posix(),
+        "hashed_files": list(doc.hashes.keys()),
+    }
+    if missing:
+        details["missing_files"] = missing
+    render_message(f"Context '{doc.topic}' saved.", details=details, mode=mode)
+
+
+@context_app.command("show")
+def context_show(
+    topic: str = typer.Argument(..., help="Context topic slug."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        doc, stale = container.context.show(find_project_root(), topic)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_context_doc(doc, stale, mode=mode)
+
+
+@plan_app.command("create")
+def plan_create(
+    title: str = typer.Argument(..., help="Feature or request title."),
+    quick: bool = typer.Option(
+        False, "--quick", "-q", help="Lightweight single-task mode (creates TASK.md)."
+    ),
+    slug: Optional[str] = typer.Option(None, "--slug", help="Custom plan directory slug."),
+    role: str = typer.Option("coder", "--role", "-r", help="Task role for --quick mode."),
+    files: list[str] = typer.Option([], "--file", "-f", help="Target file(s) for --quick mode."),
+    criteria: list[str] = typer.Option(
+        [], "--criteria", "-c", help="Acceptance criteria for --quick mode."
+    ),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        plan, saved = container.plan.create_plan(
+            root=root,
+            title=title,
+            quick=quick,
+            slug=slug,
+            role=role,
+            files=files,
+            criteria=criteria,
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    render_message(
+        f"Plan '{plan.slug}' created ({plan.mode}).",
+        details={
+            "slug": plan.slug,
+            "mode": plan.mode,
+            "path": saved.relative_to(root).as_posix(),
+            "tasks": len(plan.tasks),
+        },
+        mode=mode,
+    )
+
+
+@plan_app.command("add-task")
+def plan_add_task(
+    title: str = typer.Argument(..., help="Task title."),
+    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    role: str = typer.Option("coder", "--role", "-r", help="Role: architect, coder, tester, or reviewer."),
+    depends: list[str] = typer.Option([], "--depends", "-d", help="Dependency task ID(s)."),
+    files: list[str] = typer.Option([], "--file", "-f", help="Target file(s) for this task."),
+    criteria: list[str] = typer.Option([], "--criteria", "-c", help="Acceptance criteria."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        plan, task = container.plan.add_task(
+            root=find_project_root(),
+            title=title,
+            plan_slug=plan_slug,
+            role=role,
+            depends=depends,
+            files=files,
+            criteria=criteria,
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    render_message(
+        f"Task '{task.id}' added to plan '{plan.slug}'.",
+        details={
+            "plan": plan.slug,
+            "task": task.id,
+            "role": task.role,
+            "files": task.files,
+            "depends_on": task.depends_on,
+        },
+        mode=mode,
+    )
+
+
+@plan_app.command("next")
+def plan_next(
+    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    claim: Optional[str] = typer.Option(None, "--claim", help="Claim the next free task for this agent."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        plan, task, reason = container.plan.next_task(
+            root=find_project_root(), plan_slug=plan_slug, claim_agent=claim
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    if task is None:
+        render_message(reason or "No available task.", details={"plan": plan.slug}, mode=mode, ok=False)
+        raise typer.Exit(code=1)
+
+    render_task_brief(plan, task, mode=mode)
+
+
+@app.command(help="Run quality gates, mark task done, and update handoff.md.")
+def done(
+    task_id: str = typer.Argument(..., help="Completed task ID (e.g. 01)."),
+    summary: str = typer.Option(..., "--summary", "-s", help="Short summary written to handoff.md."),
+    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    skip_checks: bool = typer.Option(False, "--skip-checks", help="Skip checks from config.yaml."),
+    allow_extra_files: bool = typer.Option(
+        False, "--allow-extra-files", help="Allow completion with changes outside task files."
+    ),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        plan, task, nxt = container.plan.complete_task(
+            root=find_project_root(),
+            task_id=task_id,
+            summary=summary,
+            plan_slug=plan_slug,
+            skip_checks=skip_checks,
+            allow_extra_files=allow_extra_files,
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    render_message(
+        f"Task '{task.id}' completed.",
+        details={
+            "plan": plan.slug,
+            "task": task.id,
+            "next_task": nxt.id if nxt else "NONE",
+            "handoff": f".emb1c/plans/{plan.slug}/handoff.md",
+        },
+        mode=mode,
+    )
+
+
+@app.command(help="Show active plan progress and stale context warnings.")
+def status(
+    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        plan, contexts = container.plan.get_status(find_project_root(), plan_slug=plan_slug)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_status(plan, contexts, mode=mode)
+
+
+@app.command(help="Scan repository locally (0 tokens) or extract a code skeleton.")
+def scan(
+    max_files: int = typer.Option(200, "--max-files", help="Maximum files to list."),
+    skeleton: Optional[str] = typer.Option(
+        None, "--skeleton", "-k", help="Extract code skeleton (signatures/types) of one file."
+    ),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+
+    if skeleton:
+        try:
+            rel, content = container.workspace.extract_skeleton(root, skeleton)
+        except Emb1cError as exc:
+            _fail(exc, mode)
+        render_skeleton(rel, content, mode=mode)
+        return
+
+    report = container.workspace.scan(root, max_files=max_files)
+    render_scan(report, mode=mode)
+
+
+@rule_app.command("add")
+def rule_add(
+    text: str = typer.Argument(..., help="Short rule or pitfall description."),
+    scope: str = typer.Option("*", "--scope", "-s", help="Glob scope (e.g. src/api/*)."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        rule = container.workspace.add_rule(find_project_root(), scope=scope, text=text)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    render_message(
+        f"Rule '{rule.id}' saved.",
+        details={"id": rule.id, "scope": rule.scope, "text": rule.text},
+        mode=mode,
+    )
+
+
+@rule_app.command("list")
+def rule_list(
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        rules = container.workspace.list_rules(find_project_root())
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_rules_list(rules, mode=mode)
+
+
+@app.command(help="Build a token-budgeted context pack for a task.")
+def pack(
+    task_id: str = typer.Option(..., "--task", "-t", help="Task ID (e.g. 01)."),
+    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    max_tokens: Optional[int] = typer.Option(None, "--max-tokens", "-m", help="Token budget limit."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        result = container.pack.build_pack(
+            root=find_project_root(),
+            task_id=task_id,
+            plan_slug=plan_slug,
+            max_tokens=max_tokens,
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_pack(result, mode=mode)
