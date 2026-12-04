@@ -28,6 +28,8 @@ def test_check_without_configured_checks_says_so(tmp_path: Path, monkeypatch) ->
     assert res.exit_code == 0
     payload = json.loads(res.output)
     assert payload["checks"] == 0
+    assert payload["status"] == "UNCONFIGURED"
+    assert "UNCONFIGURED" in payload["message"]
     assert "No checks configured" in payload["message"]
 
 
@@ -97,7 +99,48 @@ def test_brief_reminds_to_run_check_only_when_checks_exist(
 def test_agents_protocol_mentions_brief_and_check() -> None:
     assert "emb1c brief" in PROTOCOL_BLOCK
     assert "emb1c check" in PROTOCOL_BLOCK
+    assert "Optional" not in PROTOCOL_BLOCK
+    assert "PreInvocation" in PROTOCOL_BLOCK
+    assert "confidence != high" in PROTOCOL_BLOCK
+    assert "not_found_in_code" in PROTOCOL_BLOCK
+    assert "3+ files" in PROTOCOL_BLOCK
+    assert "emb1c plan create" in PROTOCOL_BLOCK
+    assert "emb1c done" in PROTOCOL_BLOCK
+    assert "emb1c context add" in PROTOCOL_BLOCK
+    assert "emb1c rule add" in PROTOCOL_BLOCK
     assert len(PROTOCOL_BLOCK.splitlines()) <= 6
+
+
+def test_init_autodetects_checks(tmp_path: Path, monkeypatch) -> None:
+    # Python (tests/)
+    py_dir = tmp_path / "py"
+    (py_dir / "tests").mkdir(parents=True)
+    monkeypatch.chdir(py_dir)
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+    py_cfg = yaml.safe_load((py_dir / ".emb1c" / "config.yaml").read_text(encoding="utf-8"))
+    assert py_cfg["checks"] == ["python3 -m pytest -v"]
+
+    # Node (package.json + pnpm-lock.yaml)
+    node_dir = tmp_path / "node"
+    node_dir.mkdir()
+    (node_dir / "package.json").write_text(
+        json.dumps({"scripts": {"test": "vitest run"}}), encoding="utf-8"
+    )
+    (node_dir / "pnpm-lock.yaml").write_text("", encoding="utf-8")
+    monkeypatch.chdir(node_dir)
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+    node_cfg = yaml.safe_load((node_dir / ".emb1c" / "config.yaml").read_text(encoding="utf-8"))
+    assert node_cfg["checks"] == ["pnpm test"]
+
+    # Go + Rust
+    poly_dir = tmp_path / "poly"
+    poly_dir.mkdir()
+    (poly_dir / "go.mod").write_text("module example.com/app\n", encoding="utf-8")
+    (poly_dir / "Cargo.toml").write_text("[package]\nname = 'app'\n", encoding="utf-8")
+    monkeypatch.chdir(poly_dir)
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+    poly_cfg = yaml.safe_load((poly_dir / ".emb1c" / "config.yaml").read_text(encoding="utf-8"))
+    assert poly_cfg["checks"] == ["go test ./...", "cargo test"]
 
 
 def test_dot_prefixed_task_files_keep_their_leading_dot(tmp_path: Path, monkeypatch) -> None:

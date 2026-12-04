@@ -208,7 +208,7 @@ extensão|extensao|plugin: extension,plugin
 ambiente: env,environment
 segredo: secret
 credencial|credenciais: credential
-erro|erros: error,err
+erro|erros: error,err,exception
 exceção|excecao: exception,error
 falha|falhar: failure,fail,error
 aviso: warning,warn
@@ -286,6 +286,18 @@ notificação|notificacao|notificar: notification,notify
 comentário|comentario: comment
 anexo: attachment
 imagem: image,img
+foto|fotos: photo,image,picture
+tela|telas: screen,view,page
+botão|botao|botões|botoes: button,btn
+formulário|formulario: form
+sessão|sessao: session
+perfil: profile
+cliente: client,customer
+relatório|relatorio: report
+tarefa|tarefas: task,job
+agendar|agendamento: schedule,cron
+e-mail|email: email,mail
+foto|fotos: photo,image,img
 documento: document,doc
 documentação|documentacao: documentation,doc,docs,readme
 planilha: sheet,spreadsheet

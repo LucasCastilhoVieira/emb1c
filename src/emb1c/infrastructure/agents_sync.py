@@ -7,9 +7,9 @@ END_MARKER = "<!-- emb1c:end -->"
 
 PROTOCOL_BLOCK = f"""{START_MARKER}
 # emb1c
-Before searching or reading code for a task, run `emb1c brief "<task in plain words>" --plain`. It lists the likely files with line ranges, plus scoped rules and context. Trust `confidence=high`; with `low`, verify with grep.
-Before finishing, run `emb1c check` (the project's configured checks, such as the test suite). Optional tracking: `emb1c plan create "<title>" --quick --file <paths>`, then `emb1c done 01 --summary "..."`.
-Save durable notes with `emb1c context add <topic> --summary "..." --covers <file>` (or one more fact with `emb1c context append <topic> "<note>" --covers <file>`) and `emb1c rule add --scope "<glob>" "..."`. If a context is STALE, check it against the files and run `emb1c context refresh <topic>`.
+If no automatic brief was injected, or if `PreInvocation` returned `confidence != high` or relevant `not_found_in_code`, you MUST run `emb1c brief "<english/identifier keywords>" --plain` before opening or grepping files.
+If a task edits 3+ files or involves refactoring/architecture, run `emb1c plan create "<title>" --quick --file <paths>` before editing and `emb1c done 01 --summary "..."` when finished; always run `emb1c check` before finishing.
+If you fix a non-obvious bug or discover a project convention, persist it with `emb1c context add <topic> --summary "..." --covers <file>` (or `emb1c context append`) or `emb1c rule add --scope "<glob>" "..."` before finishing; if a context is STALE, verify and run `emb1c context refresh <topic>`.
 {END_MARKER}"""
 
 

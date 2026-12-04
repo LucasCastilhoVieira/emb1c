@@ -63,7 +63,8 @@ def test_prompt_hook_ignores_short_or_command_prompts(tmp_path: Path, monkeypatc
 def test_prompt_hook_does_not_build_index(tmp_path: Path, monkeypatch) -> None:
     _project(tmp_path, monkeypatch)
     out = _run("prompt", "kiro", {"cwd": str(tmp_path), "prompt": TASK})
-    assert out.stdout == ""
+    assert "ACTION REQUIRED:" in out.stdout
+    assert "emb1c brief" in out.stdout
     assert not (tmp_path / ".emb1c" / "index.json").exists()
 
 
@@ -140,7 +141,8 @@ def test_pre_write_blocks_when_plan_changed_after_claim(tmp_path: Path, monkeypa
 
 def test_session_hook_lists_plans_and_stale_contexts(tmp_path: Path, monkeypatch) -> None:
     _project(tmp_path, monkeypatch)
-    assert _run("session", "kiro", {"cwd": str(tmp_path)}).stdout == ""
+    empty_out = _run("session", "kiro", {"cwd": str(tmp_path)})
+    assert "checks=0 (UNCONFIGURED)|plans=0|contexts=0|rules=0" in empty_out.stdout
     runner.invoke(app, ["plan", "create", "Export", "--slug", "p"])
     runner.invoke(app, ["plan", "add-task", "Edit", "--plan", "p", "--file", "src/invoice.py"])
     out = _run("session", "kiro", {"cwd": str(tmp_path)})
@@ -263,3 +265,110 @@ def test_cursor_session_context_uses_additional_context(tmp_path: Path, monkeypa
     runner.invoke(app, ["plan", "add-task", "Edit", "--plan", "p", "--file", "src/invoice.py"])
     out = _run("session", "cursor", {"workspace_roots": [str(tmp_path)]})
     assert "plan=p" in json.loads(out.stdout)["additional_context"]
+
+
+def test_prompt_hook_action_required_on_low_or_mostly_unknown(tmp_path: Path, monkeypatch) -> None:
+    _indexed(tmp_path, monkeypatch)
+
+    # Low confidence: unknown terms not in code
+    low_payload = {
+        "cwd": str(tmp_path),
+        "lastUserInput": "corrigir comportamento estranho na tela principal",
+        "hookEventName": "PreInvocation",
+    }
+    low_out = _run("prompt", "antigravity", low_payload)
+    low_msg = json.loads(low_out.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "confidence=low" in low_msg
+    assert "ACTION REQUIRED:" in low_msg
+    assert "emb1c brief" in low_msg
+
+    # Medium confidence / >50% unknown terms
+    mixed_out = _run(
+        "prompt",
+        "kiro",
+        {"cwd": str(tmp_path), "prompt": "export invoice alpha beta gamma delta epsilon zeta"},
+    )
+    assert "ACTION REQUIRED:" in mixed_out.stdout
+
+    # High confidence without mostly unknown terms should NOT emit ACTION REQUIRED
+    high_out = _run("prompt", "kiro", {"cwd": str(tmp_path), "prompt": TASK})
+    assert "ACTION REQUIRED:" not in high_out.stdout
+
+
+def test_prompt_hook_applies_config_glossary(tmp_path: Path, monkeypatch) -> None:
+    _indexed(tmp_path, monkeypatch)
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["glossary"] = {"boleto": ["invoice", "export"]}
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    out = _run(
+        "prompt",
+        "kiro",
+        {"cwd": str(tmp_path), "prompt": "ajustar emissao de boleto com filtro de escopo"},
+    )
+    assert "src/invoice.py" in out.stdout
+
+
+def test_antigravity_session_hook_summarizes_state(tmp_path: Path, monkeypatch) -> None:
+    _project(tmp_path, monkeypatch)
+    empty = _run("session", "antigravity", {"cwd": str(tmp_path)})
+    empty_msg = json.loads(empty.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "checks=0 (UNCONFIGURED)|plans=0|contexts=0|rules=0" in empty_msg
+
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["checks"] = ["python3 -m pytest -v"]
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    runner.invoke(app, ["plan", "create", "Export", "--slug", "p"])
+    runner.invoke(app, ["plan", "add-task", "Edit", "--plan", "p", "--file", "src/invoice.py"])
+    runner.invoke(
+        app,
+        ["context", "add", "billing", "--summary", "Invoice rules", "--covers", "src/invoice.py"],
+    )
+    (tmp_path / "src" / "invoice.py").write_text("# changed\n", encoding="utf-8")
+    runner.invoke(app, ["rule", "add", "--scope", "src/**", "Always validate scope."])
+
+    res = _run("session", "antigravity", {"cwd": str(tmp_path)})
+    msg = json.loads(res.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "checks=1|plans=1|contexts=1 (stale=1)|rules=1" in msg
+    assert "plan=p|approved=no|todo=1" in msg
+    assert "context=billing|STALE" in msg
+
+
+def test_antigravity_pre_write_enforces_approval_and_logs_telemetry(tmp_path: Path, monkeypatch) -> None:
+    _project(tmp_path, monkeypatch, require_approval=True)
+    payload = {
+        "cwd": str(tmp_path),
+        "toolCall": {"name": "write_to_file", "args": {"TargetFile": "src/invoice.py"}},
+    }
+    denied = json.loads(_run("pre-write", "antigravity", payload).stdout)
+    assert denied["decision"] == "deny"
+    assert "no task is claimed" in denied["reason"]
+
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["require_approval"] = False
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    allowed = json.loads(_run("pre-write", "antigravity", payload).stdout)
+    assert allowed["decision"] == "allow"
+    assert _usage(tmp_path)[-1]["event"] == "pre-write"
+    assert _usage(tmp_path)[-1]["blocked"] is False
+
+
+def test_antigravity_warns_on_three_distinct_writes_without_plan(tmp_path: Path, monkeypatch) -> None:
+    _project(tmp_path, monkeypatch)
+    for idx, fname in enumerate(("src/a.py", "src/b.py", "src/c.py"), start=1):
+        out = _run(
+            "log",
+            "antigravity",
+            {"cwd": str(tmp_path), "toolCall": {"name": "write_to_file", "args": {"TargetFile": fname}}},
+        )
+        if idx < 3:
+            assert json.loads(out.stdout) == {}
+        else:
+            msg = json.loads(out.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            assert "ACTION REQUIRED:" in msg
+            assert "3 distinct files" in msg

@@ -73,7 +73,12 @@ def _dispatch(event: str, agent: str, raw: str, container: AppContainer) -> Hook
         return _pre_write(agent, payload, root, container)
     if event == "log":
         tool, args = _tool_call(payload, agent)
-        hooks.record(root, "tool", tool=tool, path=_first(_extract_paths(args, tool)))
+        path = _first(_extract_paths(args, tool))
+        hooks.record(root, "tool", tool=tool, path=path)
+        if agent == "antigravity":
+            warning = hooks.track_write(root, path)
+            if warning:
+                return _inject(agent, warning)
         return _neutral(event, agent)
     return _neutral(event, agent)
 
@@ -81,14 +86,23 @@ def _dispatch(event: str, agent: str, raw: str, container: AppContainer) -> Hook
 def _pre_write(
     agent: str, payload: dict[str, object], root: Path, container: AppContainer
 ) -> HookOutcome:
-    if agent == "antigravity":
-        return HookOutcome(stdout=json.dumps({"decision": "allow"}))
     tool, args = _tool_call(payload, agent)
+    paths = _extract_paths(args, tool)
     reason = None
-    for path in _extract_paths(args, tool):
+    for path in paths:
         reason = container.hook.check_write(root, path)
         if reason:
             break
+    if agent == "antigravity":
+        if reason:
+            return HookOutcome(stdout=json.dumps({"decision": "deny", "reason": reason}))
+        if paths and not container.hook._workspace.load_config(root).require_approval:
+            container.hook.record(root, "pre-write", path=paths[0], blocked=False)
+        warning = container.hook.track_write(root, _first(paths))
+        if warning:
+            step = {"systemMessage": {"systemMessage": warning}}
+            return HookOutcome(stdout=json.dumps({"decision": "allow", "injectSteps": [step]}))
+        return HookOutcome(stdout=json.dumps({"decision": "allow"}))
     if agent == "cursor":
         if reason:
             deny = {"permission": "deny", "user_message": reason, "agent_message": reason}

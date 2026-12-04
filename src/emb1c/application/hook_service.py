@@ -6,14 +6,24 @@ from pathlib import Path
 from emb1c.application.brief_service import BriefService
 from emb1c.application.context_service import ContextService
 from emb1c.domain.entities import Plan, TaskItem
-from emb1c.domain.ports import HookStateStore, IndexStore, PlanStore, WorkspaceStore
+from emb1c.domain.ports import HookStateStore, IndexStore, PlanStore, RuleStore, WorkspaceStore
 from emb1c.domain.rules import path_in_scope
+from emb1c.domain.search import tokenize
 
 HOOK_BRIEF_TOKENS = 600
 MIN_PROMPT_CHARS = 20
 MIN_PROMPT_WORDS = 4
 SESSION_MAX_CHARS = 800
 PLAN_PREFIX = "/plan "
+ACTION_REQUIRED_BRIEF = (
+    'ACTION REQUIRED: Automatic brief did not reach high confidence. '
+    'Run emb1c brief "<english/identifier keywords>" --plain before reading or grepping files.'
+)
+ACTION_REQUIRED_NO_INDEX = (
+    'ACTION REQUIRED: Local index not built yet. '
+    'Run emb1c brief "<english/identifier keywords>" --plain before reading or grepping files.'
+)
+MULTI_FILE_EDIT_THRESHOLD = 3
 
 
 class HookService:
@@ -27,6 +37,7 @@ class HookService:
         contexts: ContextService,
         brief: BriefService,
         state: HookStateStore,
+        rules: RuleStore,
     ) -> None:
         self._workspace = workspace
         self._plans = plans
@@ -34,6 +45,7 @@ class HookService:
         self._contexts = contexts
         self._brief = brief
         self._state = state
+        self._rules = rules
 
     def prompt_context(self, root: Path, prompt: str, dedupe: bool = False) -> str:
         text = self._strip_plan_prefix(prompt.strip())
@@ -45,22 +57,26 @@ class HookService:
         if not self._looks_like_task(text):
             return ""
         if self._index_store.load_index(root) is None:
-            self._state.append_usage(root, {"event": "prompt", "injected": False, "why": "no-index"})
-            return ""
+            self._state.append_usage(root, {"event": "prompt", "injected": True, "why": "no-index"})
+            return ACTION_REQUIRED_NO_INDEX
         result = self._brief.build_brief(root, text, max_tokens=HOOK_BRIEF_TOKENS)
-        injected = result.confidence != "low"
+        total_terms = len(tokenize(text))
+        mostly_unknown = total_terms > 0 and len(result.unknown_terms) * 2 > total_terms
+        needs_manual_brief = result.confidence != "high" or mostly_unknown
         self._state.append_usage(
             root,
             {
                 "event": "prompt",
-                "injected": injected,
+                "injected": True,
                 "confidence": result.confidence,
                 "tokens": result.tokens,
+                "needs_manual_brief": needs_manual_brief,
             },
         )
-        if not injected:
-            return ""
-        return "emb1c brief (automatic, local index):\n" + result.content
+        output = "emb1c brief (automatic, local index):\n" + result.content
+        if needs_manual_brief:
+            output += "\n\n" + ACTION_REQUIRED_BRIEF
+        return output
 
     def stash_prompt(self, root: Path, prompt: str) -> None:
         """Remember a task-like prompt for agents whose prompt hook cannot inject context."""
@@ -86,22 +102,35 @@ class HookService:
         return len(text.split()) >= MIN_PROMPT_WORDS
 
     def session_context(self, root: Path) -> str:
-        lines: list[str] = []
+        config = self._workspace.load_config(root)
+        checks_count = len(config.checks)
+        checks_str = f"checks={checks_count}" if checks_count else "checks=0 (UNCONFIGURED)"
+
+        plan_lines: list[str] = []
         for plan in self._plans.list_plans(root):
             todo = sum(1 for t in plan.tasks if t.status == "todo")
             doing = [t for t in plan.tasks if t.status == "doing"]
             if not todo and not doing:
                 continue
             owners = ",".join(f"{t.id}:{t.owner or '?'}" for t in doing) or "none"
-            lines.append(
+            plan_lines.append(
                 f"plan={plan.slug}|approved={'yes' if plan.approved else 'no'}"
                 f"|todo={todo}|doing={owners}"
             )
-        for ctx in self._contexts.list_with_status(root):
-            if ctx.status != "OK":
-                lines.append(f"context={ctx.topic}|{ctx.status}")
-        if not lines:
-            return ""
+
+        contexts = self._contexts.list_with_status(root)
+        stale_contexts = [ctx for ctx in contexts if ctx.status != "OK"]
+        ctx_str = (
+            f"contexts={len(contexts)} (stale={len(stale_contexts)})"
+            if stale_contexts
+            else f"contexts={len(contexts)}"
+        )
+        rules_count = len(self._rules.load_rules(root))
+
+        lines = [f"{checks_str}|plans={len(plan_lines)}|{ctx_str}|rules={rules_count}"]
+        lines.extend(plan_lines)
+        for ctx in stale_contexts:
+            lines.append(f"context={ctx.topic}|{ctx.status}")
         return ("emb1c state:\n" + "\n".join(lines))[:SESSION_MAX_CHARS]
 
     def check_write(self, root: Path, raw_path: str) -> str | None:
@@ -156,3 +185,30 @@ class HookService:
 
     def record(self, root: Path, event: str, **fields: object) -> None:
         self._state.append_usage(root, {"event": event, **fields})
+
+    def track_write(self, root: Path, raw_path: str | None) -> str | None:
+        """Track distinct edited files and warn when 3+ are touched without an active plan."""
+        if not raw_path:
+            return None
+        rel = self._workspace.normalize_rel_path(root, raw_path)
+        if Path(rel).is_absolute() or rel.startswith("../") or rel.startswith(".emb1c/"):
+            return None
+        has_active_plan = any(
+            t.status in ("todo", "doing")
+            for plan in self._plans.list_plans(root)
+            for t in plan.tasks
+        )
+        if has_active_plan:
+            self._state.clear_marker(root, name="writes")
+            return None
+        existing = self._state.load_marker(root, name="writes")
+        paths = [p for p in existing.splitlines() if p] if existing else []
+        if rel not in paths:
+            paths.append(rel)
+            self._state.save_marker(root, "\n".join(paths), name="writes")
+        if len(paths) >= MULTI_FILE_EDIT_THRESHOLD:
+            return (
+                f"ACTION REQUIRED: {len(paths)} distinct files edited without an active emb1c plan. "
+                'Run `emb1c plan create "<title>" --quick --file <paths>` before continuing.'
+            )
+        return None

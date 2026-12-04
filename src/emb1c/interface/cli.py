@@ -494,8 +494,8 @@ def check(
 
     if total == 0:
         render_message(
-            "No checks configured in .emb1c/config.yaml.",
-            details={"root": str(root), "checks": 0},
+            "UNCONFIGURED: No checks configured in .emb1c/config.yaml. Add test/lint commands under `checks` in .emb1c/config.yaml.",
+            details={"root": str(root), "checks": 0, "status": "UNCONFIGURED"},
             mode=mode,
         )
         return

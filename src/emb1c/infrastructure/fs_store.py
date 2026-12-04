@@ -117,6 +117,49 @@ def find_project_root(start: Path | None = None) -> Path:
     return current
 
 
+def detect_checks(root: Path) -> list[str]:
+    checks: list[str] = []
+
+    has_pyproject_pytest = False
+    pyproject = root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            has_pyproject_pytest = "pytest" in pyproject.read_text(encoding="utf-8", errors="replace").lower()
+        except OSError:
+            pass
+    if (
+        (root / "tests").is_dir()
+        or (root / "pytest.ini").is_file()
+        or (root / "conftest.py").is_file()
+        or has_pyproject_pytest
+    ):
+        checks.append("python3 -m pytest -v")
+
+    package_json = root / "package.json"
+    if package_json.is_file():
+        try:
+            pkg = json.loads(package_json.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            pkg = {}
+        scripts = pkg.get("scripts") if isinstance(pkg, dict) else None
+        test_script = scripts.get("test") if isinstance(scripts, dict) else None
+        if isinstance(test_script, str) and test_script.strip() and "no test specified" not in test_script:
+            if (root / "pnpm-lock.yaml").is_file():
+                checks.append("pnpm test")
+            elif (root / "yarn.lock").is_file():
+                checks.append("yarn test")
+            else:
+                checks.append("npm test")
+
+    if (root / "go.mod").is_file():
+        checks.append("go test ./...")
+
+    if (root / "Cargo.toml").is_file():
+        checks.append("cargo test")
+
+    return checks
+
+
 class FileSystemStore:
     def _emb1c_dir(self, root: Path) -> Path:
         return root / EMB1C_DIR
@@ -181,7 +224,7 @@ class FileSystemStore:
 
         config_path = emb1c_dir / CONFIG_FILE
         if not config_path.exists():
-            config = ProjectConfig()
+            config = ProjectConfig(checks=detect_checks(root))
             config_path.write_text(
                 yaml.safe_dump(config.model_dump(), sort_keys=False, allow_unicode=True),
                 encoding="utf-8",

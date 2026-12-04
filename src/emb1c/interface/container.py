@@ -69,6 +69,7 @@ def build_container() -> AppContainer:
         contexts=context_service,
         brief=brief_service,
         state=FileHookStateStore(),
+        rules=fs_store,
     )
     workspace_service = WorkspaceService(
         workspace=fs_store,
