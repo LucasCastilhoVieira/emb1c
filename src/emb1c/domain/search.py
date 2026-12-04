@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Literal
@@ -27,6 +28,7 @@ PATH_WEIGHT = 2.0
 DOC_WEIGHT = 1.0
 CONTEXT_BONUS_WEIGHT = 2.0
 SAME_SYMBOL_WEIGHT = 1.5
+REFINE_TOP = 100
 TEST_FILE_FACTOR = 0.5
 TEST_FILE_FACTOR_WHEN_MENTIONED = 0.8
 _TEST_DIRS = frozenset({"test", "tests", "testing", "__tests__", "spec", "specs"})
@@ -63,6 +65,31 @@ class Candidate:
     score: float
     matched: list[str]
     symbols: list[Symbol]
+
+
+@dataclass(slots=True)
+class Reference:
+    path: str
+    names: list[str]
+    count: int
+
+
+GENERIC_NAMES = frozenset(
+    {"main", "init", "test", "setup", "run", "get", "set", "name", "path", "data", "value",
+     "type", "self", "args", "kwargs", "close", "open", "read", "write", "load", "save",
+     "build", "start", "stop", "update", "create", "delete", "handle", "process", "parse"}
+)
+
+
+def reference_names(symbols: list[Symbol]) -> list[str]:
+    names: list[str] = []
+    for symbol in symbols:
+        base = symbol.name.rsplit(".", 1)[-1]
+        if len(base) < 5 or base.startswith("__") or base.lower() in GENERIC_NAMES:
+            continue
+        if base not in names:
+            names.append(base)
+    return names
 
 
 @dataclass(slots=True)
@@ -190,6 +217,7 @@ def search(
     query: str,
     limit: int = 5,
     context_bonus: dict[str, float] | None = None,
+    aliases: Callable[[str], list[str]] | None = None,
 ) -> SearchOutcome:
     query_terms = tokenize(query)
     if not query_terms or not index:
@@ -201,41 +229,79 @@ def search(
         for token in tokens.all():
             doc_freq[token] = doc_freq.get(token, 0) + 1
 
-    known = [t for t in query_terms if t in doc_freq]
-    unknown = [t for t in query_terms if t not in doc_freq]
+    units: list[list[str]] = []
+    unknown: list[str] = []
+    for term in query_terms:
+        if term in doc_freq:
+            units.append([term])
+            continue
+        translated = [t for t in (aliases(term) if aliases else []) if t in doc_freq]
+        if translated:
+            units.append(translated)
+        else:
+            unknown.append(term)
+
     total = len(index)
-    idf = {t: math.log(1 + (total - doc_freq[t] + 0.5) / (doc_freq[t] + 0.5)) for t in known}
-    idf_mass = sum(idf.values())
+    idf = {
+        t: math.log(1 + (total - doc_freq[t] + 0.5) / (doc_freq[t] + 0.5))
+        for unit in units
+        for t in unit
+    }
+    idf_mass = sum(max(idf[t] for t in unit) for unit in units)
     bonuses = context_bonus or {}
     test_factor = (
         TEST_FILE_FACTOR_WHEN_MENTIONED if "test" in query_terms else TEST_FILE_FACTOR
     )
 
-    candidates: list[Candidate] = []
+    preliminary: list[tuple[float, str, float, list[str]]] = []
     for path, tokens in per_file.items():
         score = 0.0
         matched: list[str] = []
-        for term in known:
-            weight = 0.0
-            if term in tokens.symbols:
-                weight += SYMBOL_WEIGHT
-            if term in tokens.path:
-                weight += PATH_WEIGHT
-            if term in tokens.doc:
-                weight += DOC_WEIGHT
-            if weight:
-                score += idf[term] * weight
-                matched.append(term)
+        for unit in units:
+            best = 0.0
+            chosen = ""
+            for form in unit:
+                weight = 0.0
+                if form in tokens.symbols:
+                    weight += SYMBOL_WEIGHT
+                if form in tokens.path:
+                    weight += PATH_WEIGHT
+                if form in tokens.doc:
+                    weight += DOC_WEIGHT
+                if weight * idf[form] > best:
+                    best = weight * idf[form]
+                    chosen = form
+            if chosen:
+                score += best
+                matched.append(chosen)
         if not matched:
             continue
+        factor = test_factor if is_test_path(path) else 1.0
+        preliminary.append((score * factor + bonuses.get(path, 0.0), path, factor, matched))
+
+    preliminary.sort(key=lambda item: (-item[0], item[1]))
+    candidates: list[Candidate] = []
+    for _, path, factor, matched in preliminary[:REFINE_TOP]:
+        tokens = per_file[path]
+        score = sum(
+            max(
+                idf[f]
+                * (
+                    (SYMBOL_WEIGHT if f in tokens.symbols else 0.0)
+                    + (PATH_WEIGHT if f in tokens.path else 0.0)
+                    + (DOC_WEIGHT if f in tokens.doc else 0.0)
+                )
+                for f in unit
+            )
+            for unit in units
+            if any(f in matched for f in unit)
+        )
         best_symbols: list[Symbol] = []
         if any(t in tokens.symbols for t in matched):
             best_symbols, together = _best_symbols(tokens, matched)
             if len(together) >= 2:
                 score += SAME_SYMBOL_WEIGHT * sum(idf[t] for t in together)
-        if is_test_path(path):
-            score *= test_factor
-        score += bonuses.get(path, 0.0)
+        score = score * factor + bonuses.get(path, 0.0)
         candidates.append(
             Candidate(
                 path=path,
@@ -249,7 +315,7 @@ def search(
     top = candidates[: max(1, limit)]
     return SearchOutcome(
         candidates=top,
-        known_terms=known,
+        known_terms=[t for unit in units for t in unit[:1]],
         unknown_terms=unknown,
         confidence=_confidence(top[0] if top else None, idf_mass),
         strength=round(top[0].score / idf_mass, 2) if top and idf_mass else 0.0,

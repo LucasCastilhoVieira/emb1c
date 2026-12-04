@@ -11,7 +11,7 @@ from emb1c.domain.entities import (
     ScanReport,
     ScopedRule,
 )
-from emb1c.domain.search import FileIndex
+from emb1c.domain.search import FileIndex, Reference
 
 
 class WorkspaceStore(Protocol):
@@ -74,3 +74,14 @@ class SourceIndexer(Protocol):
 class IndexStore(Protocol):
     def load_index(self, root: Path) -> FileIndex | None: ...
     def save_index(self, root: Path, index: FileIndex) -> Path: ...
+
+
+class ReferenceFinder(Protocol):
+    def find(
+        self,
+        root: Path,
+        index: FileIndex,
+        names: list[str],
+        exclude: set[str],
+        max_files_per_name: int = 12,
+    ) -> list[Reference]: ...

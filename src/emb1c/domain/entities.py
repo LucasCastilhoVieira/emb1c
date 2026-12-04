@@ -24,6 +24,7 @@ class ProjectConfig(BaseModel):
     version: int = 1
     checks: list[str] = Field(default_factory=list)
     check_timeout: int = Field(default=300, gt=0)
+    glossary: dict[str, list[str]] = Field(default_factory=dict)
     claim_ttl_minutes: int = Field(default=120, gt=0)
     default_max_tokens: int = 2000
     ignore: list[str] = Field(
@@ -148,6 +149,12 @@ class BriefFile(BaseModel):
     symbols: list[str] = Field(default_factory=list)
 
 
+class BriefReference(BaseModel):
+    path: str
+    names: list[str] = Field(default_factory=list)
+    count: int
+
+
 class BriefContext(BaseModel):
     topic: str
     status: StaleState
@@ -159,6 +166,8 @@ class BriefResult(BaseModel):
     confidence: Literal["high", "medium", "low"]
     files: list[BriefFile] = Field(default_factory=list)
     unknown_terms: list[str] = Field(default_factory=list)
+    related_tests: list[BriefFile] = Field(default_factory=list)
+    used_by: list[BriefReference] = Field(default_factory=list)
     rules: list[str] = Field(default_factory=list)
     contexts: list[BriefContext] = Field(default_factory=list)
     indexed_files: int = 0

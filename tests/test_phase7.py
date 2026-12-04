@@ -118,9 +118,9 @@ def test_unknown_vocabulary_gives_low_confidence_without_rules_or_contexts(
 ) -> None:
     _project(tmp_path, monkeypatch)
     assert runner.invoke(app, ["rule", "add", "Never log tokens", "--scope", "src/api/*"]).exit_code == 0
-    data = _brief("adicionar filtro por periodo")
+    data = _brief("calibrar sensor oceanico")
     assert data["confidence"] == "low"
-    assert "filtro" in data["unknown_terms"]
+    assert "sensor" in data["unknown_terms"]
     assert data["rules"] == []
     assert "not_found_in_code=" in data["content"]
     assert "verify candidates with grep" in data["content"]

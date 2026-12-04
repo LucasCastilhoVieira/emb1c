@@ -39,7 +39,7 @@ PLAN_FILE = "plan.json"
 HANDOFF_FILE = "handoff.md"
 LOCK_FILE = ".lock"
 INDEX_JSON_FILE = "index.json"
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 LOCK_TIMEOUT_SECONDS = 10.0
 
 
@@ -53,6 +53,15 @@ def _replace_with_retry(source: str, target: Path) -> None:
             if attempt == attempts - 1:
                 raise
             time.sleep(0.02 * (attempt + 1))
+
+
+def write_if_changed(path: Path, text: str) -> None:
+    try:
+        if path.read_bytes() == text.encode("utf-8"):
+            return
+    except OSError:
+        pass
+    atomic_write_text(path, text)
 
 
 def atomic_write_text(path: Path, text: str) -> None:
@@ -368,7 +377,7 @@ class FileSystemStore:
             tasks_dir.mkdir(parents=True, exist_ok=True)
             for task in plan.tasks:
                 filename = f"{task.id}-{slugify(task.title)}.md"
-                atomic_write_text(tasks_dir / filename, self._render_task_markdown(task))
+                write_if_changed(tasks_dir / filename, self._render_task_markdown(task))
 
         self._write_handoff(root, plan)
         return plan_json

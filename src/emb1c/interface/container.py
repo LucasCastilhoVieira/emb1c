@@ -13,6 +13,7 @@ from emb1c.infrastructure.fs_store import FileSystemStore
 from emb1c.infrastructure.git_runner import ShellCommandRunner, SubprocessGitInspector
 from emb1c.infrastructure.hashing import Sha256FileHasher
 from emb1c.infrastructure.indexer import LocalSourceIndexer
+from emb1c.infrastructure.references import LocalReferenceFinder
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ def build_container() -> AppContainer:
         contexts=fs_store,
         rules=fs_store,
         context_service=context_service,
+        references=LocalReferenceFinder(),
     )
     workspace_service = WorkspaceService(
         workspace=fs_store,

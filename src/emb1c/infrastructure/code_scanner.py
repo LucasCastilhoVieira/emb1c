@@ -37,6 +37,10 @@ _EXT_STACK = {
     ".c": "C/C++",
     ".cpp": "C/C++",
     ".h": "C/C++",
+    ".cc": "C/C++",
+    ".cxx": "C/C++",
+    ".hpp": "C/C++",
+    ".hh": "C/C++",
 }
 
 _JS_TS_SIG_RE = re.compile(
