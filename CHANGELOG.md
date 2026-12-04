@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Optional plan approval: `require_approval` in `config.yaml`, `emb1c plan approve`, and a review file `.emb1c/plans/<slug>/PLAN.md`. While it is on, `plan next --claim` refuses an unapproved plan, and adding a task removes the approval.
+- `emb1c hook prompt|session|pre-write|log|after-tool --agent kiro|claude|codex|cursor|antigravity`: hook entry points that read JSON on stdin and fail open. They inject the brief for task-like prompts (once per prompt on Antigravity), summarize plans and stale contexts at session start, block writes outside the claimed, approved task (Kiro only) and log usage to `.emb1c/usage.jsonl`.
+- `emb1c init --agent kiro|claude|codex|cursor|antigravity` writes `.kiro/agents/emb1c.json`, merges hooks into `.claude/settings.local.json`, `.codex/hooks.json` or `.cursor/hooks.json`, or adds an `emb1c` entry to `.agents/hooks.json`, and builds the index. `emb1c remove` deletes only those entries.
+- `scripts/eval_brief.py --with-contexts summary|symbols` measures per-directory contexts generated from the index. They did not improve ranking (within 0.6 points on seven projects) and cost 70 to 360 tokens per brief, so no `context generate` command ships.
+- `emb1c context append <topic> "<note>" [--covers <file>]` adds one note (500 characters, 4000 per context) to an existing context. Hashes of files it already covers are kept, so a STALE context stays STALE.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added

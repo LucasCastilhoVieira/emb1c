@@ -49,6 +49,13 @@ class BriefService:
         self._context_service = context_service
         self._references = references
 
+    def warm_index(self, root: Path) -> int:
+        config = self._workspace.load_config(root)
+        index, changed = self._indexer.update(root, config, self._index_store.load_index(root))
+        if changed:
+            self._index_store.save_index(root, index)
+        return len(index)
+
     def build_brief(
         self,
         root: Path,

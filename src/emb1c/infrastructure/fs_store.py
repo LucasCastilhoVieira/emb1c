@@ -38,6 +38,7 @@ RULES_FILE = "rules.yaml"
 INDEX_FILE = "INDEX.md"
 PLAN_FILE = "plan.json"
 HANDOFF_FILE = "handoff.md"
+REVIEW_FILE = "PLAN.md"
 LOCK_FILE = ".lock"
 INDEX_JSON_FILE = "index.json"
 INDEX_VERSION = 4
@@ -407,6 +408,7 @@ class FileSystemStore:
                 filename = f"{task.id}-{slugify(task.title)}.md"
                 write_if_changed(tasks_dir / filename, self._render_task_markdown(task))
 
+        atomic_write_text(plan_dir / REVIEW_FILE, self._render_plan_markdown(plan))
         self._write_handoff(root, plan)
         return plan_json
 
@@ -436,6 +438,40 @@ class FileSystemStore:
             )
         active = [p for p in plans if any(t.status != "done" for t in p.tasks)]
         return active[-1] if active else plans[-1]
+
+    def _render_plan_markdown(self, plan: Plan) -> str:
+        state = f"approved ({plan.approved_at})" if plan.approved else "pending review"
+        lines = [
+            f"# Plan: {plan.title}",
+            "",
+            f"- **Slug:** `{plan.slug}`",
+            f"- **Mode:** `{plan.mode}`",
+            f"- **Approval:** {state}",
+            "",
+            "Review the tasks below, edit them with `emb1c plan add-task`, then run "
+            f"`emb1c plan approve --plan {plan.slug}`.",
+            "",
+            "## Tasks",
+        ]
+        if not plan.tasks:
+            lines.append("_No tasks yet._")
+        for task in plan.tasks:
+            files = ", ".join(f"`{f}`" for f in task.files) if task.files else "tbd"
+            deps = ", ".join(task.depends_on) if task.depends_on else "none"
+            lines.extend(
+                [
+                    "",
+                    f"### {task.id} — {task.title}",
+                    f"- **Role:** `{task.role}`",
+                    f"- **Status:** `{task.status}`",
+                    f"- **Depends on:** {deps}",
+                    f"- **Files to change:** {files}",
+                ]
+            )
+            if task.criteria:
+                lines.append("- **Acceptance criteria:**")
+                lines.extend(f"  - {c}" for c in task.criteria)
+        return "\n".join(lines) + "\n"
 
     def _render_task_markdown(self, task: TaskItem) -> str:
         owner = f" (owner: `{task.owner}`)" if task.owner else ""

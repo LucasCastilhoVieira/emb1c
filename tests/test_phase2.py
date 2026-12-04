@@ -183,3 +183,55 @@ def test_status_reports_plan_and_stale_context(tmp_path: Path, monkeypatch) -> N
     assert data["plan"]["slug"] == "demo"
     assert len(data["stale_contexts"]) == 1
     assert data["stale_contexts"][0]["topic"] == "mod-doc"
+
+
+def _ctx(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("y = 2\n", encoding="utf-8")
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+    res = runner.invoke(
+        app, ["context", "add", "api", "--summary", "API", "--covers", "a.py", "--body", "First."]
+    )
+    assert res.exit_code == 0, res.output
+
+
+def test_context_append_adds_note_and_new_cover(tmp_path: Path, monkeypatch) -> None:
+    _ctx(tmp_path, monkeypatch)
+    res = runner.invoke(
+        app, ["context", "append", "api", "Errors use RFC 7807.", "--covers", "b.py", "--json"]
+    )
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["added_covers"] == ["b.py"]
+    shown = runner.invoke(app, ["context", "show", "api", "--json"])
+    doc = json.loads(shown.output)
+    assert doc["body"] == "First.\n- Errors use RFC 7807."
+    assert doc["covers"] == ["a.py", "b.py"]
+    assert doc["status"] == "OK"
+
+
+def test_context_append_does_not_hide_stale_files(tmp_path: Path, monkeypatch) -> None:
+    _ctx(tmp_path, monkeypatch)
+    (tmp_path / "a.py").write_text("x = 99\n", encoding="utf-8")
+    assert runner.invoke(app, ["context", "append", "api", "Note.", "-c", "b.py"]).exit_code == 0
+    assert "STALE" in runner.invoke(app, ["context", "list", "--plain"]).output
+
+
+def test_context_append_rejects_unknown_topic_empty_and_long_notes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _ctx(tmp_path, monkeypatch)
+    assert runner.invoke(app, ["context", "append", "nope", "Note."]).exit_code == 1
+    assert runner.invoke(app, ["context", "append", "api", "   "]).exit_code == 1
+    assert runner.invoke(app, ["context", "append", "api", "x" * 501]).exit_code == 1
+
+
+def test_context_append_ignores_missing_files_and_caps_body(tmp_path: Path, monkeypatch) -> None:
+    _ctx(tmp_path, monkeypatch)
+    res = runner.invoke(app, ["context", "append", "api", "Note.", "-c", "ghost.py", "--json"])
+    payload = json.loads(res.output)
+    assert payload["missing_files"] == ["ghost.py"] and payload["added_covers"] == []
+    last = None
+    for i in range(20):
+        last = runner.invoke(app, ["context", "append", "api", f"{i} " + "w" * 450])
+    assert last is not None and last.exit_code == 1

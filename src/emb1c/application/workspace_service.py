@@ -5,6 +5,7 @@ from pathlib import Path
 from emb1c.domain.entities import ScanReport, ScopedRule
 from emb1c.domain.errors import ResourceNotFoundError
 from emb1c.domain.ports import (
+    AgentHookInstaller,
     AgentSyncWriter,
     CodeScanner,
     RuleStore,
@@ -28,13 +29,17 @@ class WorkspaceService:
         rules: RuleStore,
         scanner: CodeScanner,
         sync_writer: AgentSyncWriter,
+        hook_installer: AgentHookInstaller,
     ) -> None:
         self._workspace = workspace
         self._rules = rules
         self._scanner = scanner
         self._sync_writer = sync_writer
+        self._hook_installer = hook_installer
 
-    def init(self, root: Path, sync_agents: bool = True) -> dict[str, object]:
+    def init(
+        self, root: Path, sync_agents: bool = True, agents: list[str] | None = None
+    ) -> dict[str, object]:
         created = self._workspace.init_workspace(root)
         details: dict[str, object] = {
             "root": str(root),
@@ -47,6 +52,8 @@ class WorkspaceService:
             root, GITIGNORE_ENTRIES
         )
         details["gitignore"] = f"{ignore_path.name} ({ignore_action})"
+        if agents:
+            details["hooks"] = [self._hook_installer.install(root, a) for a in agents]
         return details
 
     def remove(self, root: Path) -> dict[str, object]:
@@ -61,6 +68,9 @@ class WorkspaceService:
             root, GITIGNORE_ENTRIES
         )
         details["gitignore"] = f"{ignore_path.name} ({ignore_action})"
+        hooks = {k: v for k, v in self._hook_installer.uninstall(root).items() if v != "absent"}
+        if hooks:
+            details["hooks"] = hooks
         return details
 
     def sync(self, root: Path) -> tuple[Path, str]:

@@ -12,7 +12,7 @@ from emb1c.domain.entities import (
     StaleClaim,
     TaskItem,
 )
-from emb1c.domain.errors import QualityGateError, ResourceNotFoundError
+from emb1c.domain.errors import ApprovalRequiredError, QualityGateError, ResourceNotFoundError
 from emb1c.domain.ports import CommandRunner, GitInspector, PlanStore, WorkspaceStore
 from emb1c.domain.rules import (
     append_task,
@@ -24,6 +24,7 @@ from emb1c.domain.rules import (
     path_in_scope,
     release_task_entity,
     slugify,
+    utc_now_iso,
     validate_role,
 )
 
@@ -102,8 +103,30 @@ class PlanService:
                 files=normalized_files,
                 criteria=list(criteria or []),
             )
+            plan.approved = False
+            plan.approved_at = None
             self._plans.save_plan(root, plan)
         return plan, task
+
+    def approve_plan(self, root: Path, plan_slug: str | None = None) -> Plan:
+        with self._plans.locked(root):
+            plan = self._plans.load_plan(root, plan_slug)
+            if not plan.tasks:
+                raise ApprovalRequiredError(
+                    f"Plan '{plan.slug}' has no tasks. Add tasks before approving it."
+                )
+            plan.approved = True
+            plan.approved_at = utc_now_iso()
+            self._plans.save_plan(root, plan)
+        return plan
+
+    def _require_approved(self, root: Path, plan: Plan) -> None:
+        if plan.approved or not self._workspace.load_config(root).require_approval:
+            return
+        raise ApprovalRequiredError(
+            f"Plan '{plan.slug}' is not approved. Review .emb1c/plans/{plan.slug}/PLAN.md, "
+            f"then run `emb1c plan approve --plan {plan.slug}`."
+        )
 
     def next_task(
         self,
@@ -118,6 +141,7 @@ class PlanService:
 
         with self._plans.locked(root):
             plan = self._plans.load_plan(root, plan_slug)
+            self._require_approved(root, plan)
             task, reason = find_next_available_task(plan)
             if task is None:
                 return plan, None, reason

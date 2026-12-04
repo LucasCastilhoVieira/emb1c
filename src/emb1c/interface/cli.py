@@ -9,6 +9,7 @@ from emb1c import __version__
 from emb1c.domain.errors import Emb1cError, QualityGateError
 from emb1c.infrastructure.fs_store import find_project_root
 from emb1c.interface.container import build_container
+from emb1c.interface.hooks import AGENTS, MAX_STDIN_CHARS, run_hook
 from emb1c.interface.output import (
     OutputMode,
     render_brief,
@@ -45,9 +46,15 @@ rule_app = typer.Typer(
     help="Manage path-scoped rules and pitfalls in .emb1c/rules.yaml.",
     no_args_is_help=True,
 )
+hook_app = typer.Typer(
+    name="hook",
+    help="Entry points for agent hooks. They read JSON on stdin and never fail the agent.",
+    no_args_is_help=True,
+)
 app.add_typer(context_app, name="context")
 app.add_typer(plan_app, name="plan")
 app.add_typer(rule_app, name="rule")
+app.add_typer(hook_app, name="hook")
 
 
 def _fail(exc: Emb1cError, mode: OutputMode) -> None:
@@ -100,13 +107,24 @@ def main(
 @app.command(help="Initialize .emb1c/ workspace and sync AGENTS.md.")
 def init(
     no_sync: bool = typer.Option(False, "--no-sync", help="Skip generating or updating AGENTS.md."),
+    agent: list[str] = typer.Option(
+        [],
+        "--agent",
+        "-a",
+        help="Install hooks for an agent (repeatable): kiro, claude, codex, cursor or antigravity.",
+    ),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
     mode = resolve_output_mode(plain=plain, as_json=as_json)
     container = build_container()
     root = Path.cwd().resolve()
-    details = container.workspace.init(root, sync_agents=not no_sync)
+    try:
+        details = container.workspace.init(root, sync_agents=not no_sync, agents=agent)
+        if agent:
+            details["indexed_files"] = container.brief.warm_index(root)
+    except Emb1cError as exc:
+        _fail(exc, mode)
     render_message("Workspace .emb1c initialized.", details=details, mode=mode)
 
 
@@ -197,6 +215,36 @@ def context_add(
     if missing:
         details["missing_files"] = missing
     render_message(f"Context '{doc.topic}' saved.", details=details, mode=mode)
+
+
+@context_app.command(
+    "append", help="Add one short note to an existing context (keeps its STALE tracking)."
+)
+def context_append(
+    topic: str = typer.Argument(..., help="Existing context topic slug."),
+    note: str = typer.Argument(..., help="One fact worth keeping, in a sentence (500 chars max)."),
+    covers: list[str] = typer.Option(
+        [], "--covers", "-c", help="Source file the note is about (repeatable)."
+    ),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        doc, added, missing = container.context.append(root, topic, note, covers)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    details: dict[str, object] = {
+        "root": str(root),
+        "topic": doc.topic,
+        "added_covers": added,
+        "body_chars": len(doc.body),
+    }
+    if missing:
+        details["missing_files"] = missing
+    render_message(f"Note added to '{doc.topic}'.", details=details, mode=mode)
 
 
 @context_app.command("show")
@@ -379,6 +427,26 @@ def plan_next(
         raise typer.Exit(code=1)
 
     render_task_brief(plan, task, mode=mode, root=root)
+
+
+@plan_app.command("approve", help="Approve a plan after reviewing .emb1c/plans/<slug>/PLAN.md.")
+def plan_approve(
+    plan_slug: str | None = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        plan = container.plan.approve_plan(root, plan_slug)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_message(
+        f"Plan '{plan.slug}' approved.",
+        details={"root": str(root), "plan": plan.slug, "approved_at": plan.approved_at or ""},
+        mode=mode,
+    )
 
 
 @plan_app.command("release")
@@ -628,3 +696,46 @@ def pack(
     except Emb1cError as exc:
         _fail(exc, mode)
     render_pack(result, mode=mode)
+
+
+
+def _hook(event: str, agent: str) -> None:
+    raw = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read(MAX_STDIN_CHARS)
+    outcome = run_hook(event, agent if agent in AGENTS else "kiro", raw, build_container())
+    if outcome.stdout:
+        sys.stdout.write(outcome.stdout)
+        sys.stdout.flush()
+    if outcome.stderr:
+        sys.stderr.write(outcome.stderr)
+        sys.stderr.flush()
+    raise typer.Exit(code=outcome.code)
+
+
+_AGENT_OPTION = typer.Option(
+    "kiro", "--agent", help="Hook protocol: kiro, claude, codex, cursor or antigravity."
+)
+
+
+@hook_app.command("prompt", help="Inject the brief for the user's prompt (UserPromptSubmit/PreInvocation).")
+def hook_prompt(agent: str = _AGENT_OPTION) -> None:
+    _hook("prompt", agent)
+
+
+@hook_app.command("session", help="Print plans in progress and stale contexts (session start).")
+def hook_session(agent: str = _AGENT_OPTION) -> None:
+    _hook("session", agent)
+
+
+@hook_app.command("pre-write", help="Block writes outside the approved, claimed task (needs require_approval).")
+def hook_pre_write(agent: str = _AGENT_OPTION) -> None:
+    _hook("pre-write", agent)
+
+
+@hook_app.command("after-tool", help="Cursor postToolUse: inject the stored prompt's brief once.")
+def hook_after_tool(agent: str = _AGENT_OPTION) -> None:
+    _hook("after-tool", agent)
+
+
+@hook_app.command("log", help="Record a tool call in .emb1c/usage.jsonl (no prompt text).")
+def hook_log(agent: str = _AGENT_OPTION) -> None:
+    _hook("log", agent)

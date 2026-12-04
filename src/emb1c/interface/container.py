@@ -4,14 +4,17 @@ from dataclasses import dataclass
 
 from emb1c.application.brief_service import BriefService
 from emb1c.application.context_service import ContextService
+from emb1c.application.hook_service import HookService
 from emb1c.application.pack_service import PackService
 from emb1c.application.plan_service import PlanService
 from emb1c.application.workspace_service import WorkspaceService
+from emb1c.infrastructure.agent_configs import AgentHookInstaller
 from emb1c.infrastructure.agents_sync import AgentsMdSyncWriter
 from emb1c.infrastructure.code_scanner import LocalCodeScanner
 from emb1c.infrastructure.fs_store import FileSystemStore
 from emb1c.infrastructure.git_runner import ShellCommandRunner, SubprocessGitInspector
 from emb1c.infrastructure.hashing import Sha256FileHasher
+from emb1c.infrastructure.hook_store import FileHookStateStore
 from emb1c.infrastructure.indexer import LocalSourceIndexer
 from emb1c.infrastructure.references import LocalReferenceFinder
 
@@ -23,6 +26,7 @@ class AppContainer:
     plan: PlanService
     pack: PackService
     brief: BriefService
+    hook: HookService
 
 
 def build_container() -> AppContainer:
@@ -58,11 +62,20 @@ def build_container() -> AppContainer:
         context_service=context_service,
         references=LocalReferenceFinder(),
     )
+    hook_service = HookService(
+        workspace=fs_store,
+        plans=fs_store,
+        index_store=fs_store,
+        contexts=context_service,
+        brief=brief_service,
+        state=FileHookStateStore(),
+    )
     workspace_service = WorkspaceService(
         workspace=fs_store,
         rules=fs_store,
         scanner=scanner,
         sync_writer=sync_writer,
+        hook_installer=AgentHookInstaller(),
     )
 
     return AppContainer(
@@ -71,4 +84,5 @@ def build_container() -> AppContainer:
         plan=plan_service,
         pack=pack_service,
         brief=brief_service,
+        hook=hook_service,
     )

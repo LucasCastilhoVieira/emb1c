@@ -26,6 +26,7 @@ class ProjectConfig(BaseModel):
     check_timeout: int = Field(default=300, gt=0)
     glossary: dict[str, list[str]] = Field(default_factory=dict)
     claim_ttl_minutes: int = Field(default=120, gt=0)
+    require_approval: bool = False
     default_max_tokens: int = 2000
     ignore: list[str] = Field(
         default_factory=lambda: [
@@ -84,6 +85,8 @@ class Plan(BaseModel):
     title: str
     mode: PlanMode = "full"
     created_at: str = Field(default_factory=lambda: date.today().isoformat())
+    approved: bool = False
+    approved_at: str | None = None
     tasks: list[TaskItem] = Field(default_factory=list)
 
 

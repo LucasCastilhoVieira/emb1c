@@ -1,13 +1,13 @@
 # emb1c
 
-Zero-LLM Python CLI for AI coding agent orchestration, living shared memory (`.emb1c/`), lightweight multi-agent coordination, and measurable token savings across **Kiro, Claude Code, Cursor, Codex, and Gemini CLI**.
+Zero-LLM Python CLI for AI coding agent orchestration, living shared memory (`.emb1c/`), lightweight multi-agent coordination, and measurable token savings across **Kiro, Claude Code, Cursor, Codex, Gemini CLI and Antigravity**.
 
 ## Architecture
 
 `emb1c` follows Clean Architecture:
 
 - `src/emb1c/domain/` — Pure entities, domain errors, port protocols, and business rules.
-- `src/emb1c/application/` — Use-case services (`ContextService`, `PlanService`, `PackService`, `WorkspaceService`).
+- `src/emb1c/application/` — Use-case services (`ContextService`, `PlanService`, `PackService`, `WorkspaceService`, `BriefService`, `HookService`).
 - `src/emb1c/infrastructure/` — Filesystem `.emb1c/` store, SHA-256 file hasher, AST/JS-TS code scanner, Git/shell runner, and `AGENTS.md` sync writer.
 - `src/emb1c/interface/` — Composition root, Typer CLI boundary, and dual renderer (`rich` TTY vs `--plain`/`--json`).
 
@@ -32,7 +32,10 @@ uv run emb1c --help
 emb1c init
 emb1c sync
 
-# Undo init: deletes .emb1c/, the emb1c block in AGENTS.md and the .gitignore entries (asks first; --yes skips)
+# Also install agent hooks and build the index (see "Agent hooks" below)
+emb1c init --agent kiro --agent claude --agent codex --agent cursor --agent antigravity
+
+# Undo init: deletes .emb1c/, the emb1c block in AGENTS.md, the .gitignore entries and the hooks emb1c wrote (asks first; --yes skips)
 emb1c remove
 
 # Find the likely files for a task (local index, zero tokens)
@@ -49,6 +52,8 @@ emb1c context list
 emb1c context show api-rules
 # After checking that a STALE context still matches the code, recompute its hashes
 emb1c context refresh api-rules
+# Add one more fact later (500 characters, existing STALE tracking is kept)
+emb1c context append api-rules "Errors follow RFC 7807." --covers src/api/errors.py
 emb1c context remove api-rules
 
 # Path-scoped rules/pitfalls automatically injected by emb1c pack
@@ -62,6 +67,9 @@ emb1c plan list
 emb1c plan add-task "Add /login endpoint" --role coder --file src/api/auth.py --criteria "Return signed JWT"
 emb1c plan create "Quick date filter" --quick --file src/orders.py
 emb1c plan next --claim kiro-1
+
+# Optional review step (require_approval: true in config.yaml): read .emb1c/plans/<slug>/PLAN.md, then approve
+emb1c plan approve --plan <slug>
 
 # Task files accept exact paths, directories (src/api) and globs (src/api/*.py)
 emb1c plan add-task "Refactor API" --file src/api
@@ -90,10 +98,42 @@ emb1c status
 | `checks` | `[]` | Shell commands run by `emb1c check` and `emb1c done`. Any non-zero exit fails (and `done` blocks completion). |
 | `check_timeout` | `300` | Seconds each check may run. A check that exceeds it is killed and counts as failed. |
 | `claim_ttl_minutes` | `120` | Age after which an in-progress claim is listed as stale by `emb1c status`. |
+| `require_approval` | `false` | When `true`, `plan next --claim` refuses until the user runs `emb1c plan approve`, and the Kiro write hook blocks edits outside the claimed, approved task. |
 | `default_max_tokens` | `2000` | Default budget for `emb1c pack` and `emb1c brief`. |
 | `glossary` | `{}` | Extra Portuguese → English words for `emb1c brief` (see below). |
 
 Stale claims are only reported. Free the task with `emb1c plan release <id> --force`.
+
+## Plan approval
+
+Every plan has a review file, `.emb1c/plans/<slug>/PLAN.md`, with its tasks, the files each task will change and the acceptance criteria. With `require_approval: true` in `config.yaml`, an agent cannot claim a task (`plan next --claim`) until you read that file and run `emb1c plan approve --plan <slug>`. Adding a task to an approved plan removes the approval, so the new task is reviewed too. `emb1c done` still checks the changed files against the task files. The setting is off by default, so `plan create --quick` keeps working without a human in the loop.
+
+## Agent hooks
+
+`emb1c init --agent <name>` (repeatable; `kiro`, `claude`, `codex`, `cursor`, `antigravity`) installs hooks so the agent gets the `brief` without having to decide to call it. The command also builds the index, so the first hook call does not hit a timeout. It only touches what it owns: `remove` deletes the same entries and nothing else, and entries you wrote in the same files are kept.
+
+| Agent | File written | What the hooks do |
+| --- | --- | --- |
+| Kiro | `.kiro/agents/emb1c.json` (use it with `/agent swap emb1c` or `kiro-cli chat --agent emb1c`) | On each prompt that looks like a task, inject the `brief`. At session start, list plans in progress and stale contexts. Before a write, block it when `require_approval` is on and the file is outside the claimed, approved task (exit code 2, the reason goes to the agent). After a write, log the call. |
+| Claude Code | `.claude/settings.local.json` (personal file, merged into `hooks`) | Same as Kiro, through `UserPromptSubmit`, `SessionStart`, `PreToolUse` and `PostToolUse` on `Edit`, `Write` and `NotebookEdit`. Check that the file is not committed. |
+| Codex | `.codex/hooks.json` | Same, with the write gate on `apply_patch`: the file paths are read from the patch text, and the write is blocked if any of them is out of scope. Codex skips hooks until you review and trust them with `/hooks`, and only reads project hooks from trusted projects. |
+| Cursor | `.cursor/hooks.json` (`version: 1`) | `beforeSubmitPrompt` cannot add context, so it stores the prompt and the first `postToolUse` after it injects the `brief` (`additional_context`). That is after the agent's first tool call. `sessionStart` adds the session summary and `preToolUse` on `Write` gates writes with a JSON `permission`. Cursor treats malformed `preToolUse` output as a denial, so every answer is valid JSON. |
+| Antigravity | `.agents/hooks.json`, key `emb1c` (other keys are kept) | Same injection and session summary. The brief is injected once per user prompt (Antigravity calls `PreInvocation` before every model call). No write gate: the argument names of its write tools are not documented. |
+
+Only Kiro and Antigravity were run against the real CLI. The Claude Code, Codex and Cursor files follow their documentation and are covered by unit tests, but none of these three CLIs was available to test.
+
+Rules the hooks follow:
+
+- They never fail the agent. Any error, invalid input, or a directory without `.emb1c/` produces no output and exit code 0.
+- Only prompts of at least 20 characters and 4 words are considered. The brief is injected only when its confidence is `medium` or `high`, and is capped at 600 estimated tokens.
+- The hooks do not build the index. Run `emb1c init --agent ...` or `emb1c brief` once.
+- Each call is appended to `.emb1c/usage.jsonl` (event, tool, path, confidence, tokens; never the prompt text; rotated at 256 KB). Use it to check whether the injection happens and what it costs.
+- An existing `.kiro/agents/emb1c.json` that emb1c did not write is left untouched. An invalid `.agents/hooks.json` is not modified.
+- The hooks call `emb1c` from `PATH`. If it is missing, the agent shows a warning and lets the tool run, so the write gate is off.
+- The write gate only sees each agent's file-writing tool. A shell command such as `sed -i` bypasses it. `emb1c done` is still the check that compares changed files with the task.
+- Antigravity's exit-code contract for hooks is undocumented, so its hooks always exit 0 and answer with JSON.
+
+Whether the injected brief lowers agent cost has not been measured. Check `usage.jsonl` and the credits of your own runs before relying on it.
 
 ## Security
 
@@ -152,6 +192,22 @@ Tasks about documentation or configuration files (commits that changed them) are
 Portuguese tasks over English code, measured on emb1c itself (12 tasks written after the vocabulary was frozen): hit in top 5 went from 1/12 to 9/12. The sample is small and comes from one author.
 
 `related_tests` finds a changed test file in the top 3 in 76% to 79% of commits that changed both source and tests (pytest, flask, click). It does not find tests that only assert on output text, so keep `checks` configured and run `emb1c check` before finishing.
+
+## Auto-generated directory contexts: no gain
+
+`scripts/eval_brief.py history <repo> --with-contexts summary|symbols` adds one context per directory, built from the index (module docstrings or symbol names, 600 characters, 25 files at most), and scores it as `brief` scores real contexts. Same method as above, top 5, answers are the changed source files:
+
+| Project | Baseline hit / first | With `summary` | With `symbols` | Extra tokens per brief |
+| --- | --- | --- | --- | --- |
+| pytest | 70.6% / 49.0% | 70.7% / 49.2% | 70.7% / 49.2% | 185 to 250 |
+| flask | 63.0% / 28.1% | 62.8% / 28.0% | 62.8% / 28.0% | 178 to 180 |
+| requests | 67.5% / 32.2% | 67.5% / 32.2% | 67.5% / 32.2% | 108 to 119 |
+| click | 73.8% / 45.1% | 73.9% / 45.2% | 73.6% / 45.2% | 78 to 140 |
+| gin | 71.1% / 39.9% | 71.5% / 40.2% | 70.7% / 40.0% | 134 to 214 |
+| gson | 54.3% / 29.6% | 54.2% / 29.8% | 54.0% / 29.9% | 230 to 310 |
+| ripgrep | 44.1% / 24.5% | 44.7% / 24.9% | 44.9% / 24.9% | 67 to 360 |
+
+Differences stay within 0.6 points in both directions and the brief grows by 70 to 360 tokens, so emb1c does not generate contexts from the scan. The index already holds the same names and docstrings. Contexts written by a person or an agent, which carry information the code does not, were not measured here.
 
 ## Reproducing the measurements
 

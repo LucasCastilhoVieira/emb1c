@@ -11,8 +11,16 @@ from math import comb
 from pathlib import Path
 
 import emb1c.domain.search as search_module
+from emb1c.domain.autocontext import AutoContext, build_auto_contexts
 from emb1c.domain.entities import ProjectConfig
-from emb1c.domain.search import FileIndex, is_doc_path, is_test_path, search
+from emb1c.domain.search import (
+    FileIndex,
+    context_bonus_for,
+    is_doc_path,
+    is_test_path,
+    search,
+    tokenize,
+)
 from emb1c.domain.vocabulary import aliases_for
 from emb1c.infrastructure.indexer import LocalSourceIndexer
 
@@ -103,12 +111,23 @@ def test_cases(
 
 
 def evaluate(
-    index: FileIndex, cases: list[Case], limit: int, use_vocabulary: bool
+    index: FileIndex,
+    cases: list[Case],
+    limit: int,
+    use_vocabulary: bool,
+    contexts: list[AutoContext] | None = None,
 ) -> dict[str, object]:
     aliases = aliases_for if use_vocabulary else None
     buckets: dict[str, list[tuple[bool, bool, float]]] = {"high": [], "medium": [], "low": []}
+    context_tokens: list[int] = []
     for case in cases:
-        outcome = search(index, case.task, limit, aliases=aliases)
+        bonus = None
+        if contexts:
+            bonus = context_bonus_for(tokenize(case.task), [(c.text, c.covers) for c in contexts])
+        outcome = search(index, case.task, limit, context_bonus=bonus, aliases=aliases)
+        if contexts:
+            shown = {c.path for c in outcome.candidates}
+            context_tokens.append(sum(c.tokens for c in contexts if shown & set(c.covers)))
         top = [c.path for c in outcome.candidates]
         hit = any(g in top for g in case.gold)
         first = bool(top) and top[0] in case.gold
@@ -142,6 +161,7 @@ def evaluate(
         "cases": len(cases),
         "limit": limit,
         "random_hit": random_hit,
+        "context_tokens": statistics.mean(context_tokens) if context_tokens else 0.0,
         "all": summary(everything),
         "high": summary(buckets["high"]),
         "medium": summary(buckets["medium"]),
@@ -161,6 +181,8 @@ def render(result: dict[str, object], label: str) -> str:
             f"  {key:7} n={int(row['n']):5} ({row['share']:4.0%})  hit@{result['limit']}={row['hit']:4.0%}"
             f"  top1={row['top1']:4.0%}  recall={row['recall']:4.0%}"
         )
+    if result.get("context_tokens"):
+        lines.append(f"  contexts add {float(result['context_tokens']):.0f} tokens per brief")  # type: ignore[arg-type]
     return "\n".join(lines)
 
 
@@ -176,6 +198,11 @@ def main() -> None:
     common.add_argument(
         "--tune", action="append", default=[], metavar="NAME=VALUE",
         help="Override a constant of emb1c.domain.search (repeatable).",
+    )
+    common.add_argument(
+        "--with-contexts",
+        choices=["summary", "symbols"],
+        help="Add auto-generated per-directory contexts (body from docstrings or symbol names).",
     )
     common.add_argument("--json", action="store_true", help="Print JSON instead of a table.")
 
@@ -210,7 +237,8 @@ def main() -> None:
 
     if not selected:
         sys.exit("no usable cases found")
-    result = evaluate(index, selected, args.limit, not args.no_vocab)
+    contexts = build_auto_contexts(index, mode=args.with_contexts) if args.with_contexts else None
+    result = evaluate(index, selected, args.limit, not args.no_vocab, contexts)
     print(json.dumps(result, indent=2) if args.json else render(result, label))
 
 

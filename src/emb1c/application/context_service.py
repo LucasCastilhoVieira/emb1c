@@ -8,6 +8,9 @@ from emb1c.domain.errors import ResourceNotFoundError, ValidationError
 from emb1c.domain.ports import ContextStore, FileHasher, WorkspaceStore
 from emb1c.domain.rules import validate_topic
 
+MAX_NOTE_CHARS = 500
+MAX_BODY_CHARS = 4000
+
 
 class ContextService:
     def __init__(
@@ -91,6 +94,36 @@ class ContextService:
         with self._workspace.locked(root):
             saved_path = self._contexts.save_context(root, doc)
         return doc, saved_path, missing
+
+    def append(
+        self, root: Path, topic: str, note: str, covers: list[str]
+    ) -> tuple[ContextDoc, list[str], list[str]]:
+        """Add one note to an existing context. Hashes of files it already covers are kept."""
+        slug = validate_topic(topic)
+        text = " ".join(note.split())
+        if not text:
+            raise ValidationError("The note is empty.")
+        if len(text) > MAX_NOTE_CHARS:
+            raise ValidationError(f"The note has {len(text)} characters; the limit is {MAX_NOTE_CHARS}.")
+        wanted = [self._workspace.normalize_rel_path(root, c) for c in covers]
+
+        with self._workspace.locked(root):
+            doc = self._contexts.load_context(root, slug)
+            body = f"{doc.body.rstrip()}\n- {text}".lstrip("\n")
+            if len(body) > MAX_BODY_CHARS:
+                raise ValidationError(
+                    f"Context '{slug}' would exceed {MAX_BODY_CHARS} characters. "
+                    "Split it into another topic with 'emb1c context add'."
+                )
+            new = [c for c in dict.fromkeys(wanted) if c not in doc.covers]
+            hashes, missing = self._hasher.hash_files(root, new)
+            added = [c for c in new if c not in missing]
+            doc.body = body
+            doc.covers = [*doc.covers, *added]
+            doc.hashes = {**doc.hashes, **hashes}
+            doc.updated_at = date.today().isoformat()
+            self._contexts.save_context(root, doc)
+        return doc, added, missing
 
     def refresh(self, root: Path, topic: str) -> tuple[ContextDoc, list[str]]:
         slug = validate_topic(topic)

@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+from emb1c.application.brief_service import BriefService
+from emb1c.application.context_service import ContextService
+from emb1c.domain.entities import Plan, TaskItem
+from emb1c.domain.ports import HookStateStore, IndexStore, PlanStore, WorkspaceStore
+from emb1c.domain.rules import path_in_scope
+
+HOOK_BRIEF_TOKENS = 600
+MIN_PROMPT_CHARS = 20
+MIN_PROMPT_WORDS = 4
+SESSION_MAX_CHARS = 800
+PLAN_PREFIX = "/plan "
+
+
+class HookService:
+    """Decisions behind the agent hooks. Callers must treat any exception as 'do nothing'."""
+
+    def __init__(
+        self,
+        workspace: WorkspaceStore,
+        plans: PlanStore,
+        index_store: IndexStore,
+        contexts: ContextService,
+        brief: BriefService,
+        state: HookStateStore,
+    ) -> None:
+        self._workspace = workspace
+        self._plans = plans
+        self._index_store = index_store
+        self._contexts = contexts
+        self._brief = brief
+        self._state = state
+
+    def prompt_context(self, root: Path, prompt: str, dedupe: bool = False) -> str:
+        text = self._strip_plan_prefix(prompt.strip())
+        if dedupe:
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+            if self._state.load_marker(root) == digest:
+                return ""
+            self._state.save_marker(root, digest)
+        if not self._looks_like_task(text):
+            return ""
+        if self._index_store.load_index(root) is None:
+            self._state.append_usage(root, {"event": "prompt", "injected": False, "why": "no-index"})
+            return ""
+        result = self._brief.build_brief(root, text, max_tokens=HOOK_BRIEF_TOKENS)
+        injected = result.confidence != "low"
+        self._state.append_usage(
+            root,
+            {
+                "event": "prompt",
+                "injected": injected,
+                "confidence": result.confidence,
+                "tokens": result.tokens,
+            },
+        )
+        if not injected:
+            return ""
+        return "emb1c brief (automatic, local index):\n" + result.content
+
+    def stash_prompt(self, root: Path, prompt: str) -> None:
+        """Remember a task-like prompt for agents whose prompt hook cannot inject context."""
+        text = self._strip_plan_prefix(prompt.strip())
+        if self._looks_like_task(text):
+            self._state.save_marker(root, text, name="pending")
+
+    def pending_context(self, root: Path) -> str:
+        text = self._state.load_marker(root, name="pending")
+        if text is None:
+            return ""
+        self._state.clear_marker(root, name="pending")
+        return self.prompt_context(root, text)
+
+    @staticmethod
+    def _strip_plan_prefix(text: str) -> str:
+        return text[len(PLAN_PREFIX) :].strip() if text.startswith(PLAN_PREFIX) else text
+
+    @staticmethod
+    def _looks_like_task(text: str) -> bool:
+        if text.startswith("/") or len(text) < MIN_PROMPT_CHARS:
+            return False
+        return len(text.split()) >= MIN_PROMPT_WORDS
+
+    def session_context(self, root: Path) -> str:
+        lines: list[str] = []
+        for plan in self._plans.list_plans(root):
+            todo = sum(1 for t in plan.tasks if t.status == "todo")
+            doing = [t for t in plan.tasks if t.status == "doing"]
+            if not todo and not doing:
+                continue
+            owners = ",".join(f"{t.id}:{t.owner or '?'}" for t in doing) or "none"
+            lines.append(
+                f"plan={plan.slug}|approved={'yes' if plan.approved else 'no'}"
+                f"|todo={todo}|doing={owners}"
+            )
+        for ctx in self._contexts.list_with_status(root):
+            if ctx.status != "OK":
+                lines.append(f"context={ctx.topic}|{ctx.status}")
+        if not lines:
+            return ""
+        return ("emb1c state:\n" + "\n".join(lines))[:SESSION_MAX_CHARS]
+
+    def check_write(self, root: Path, raw_path: str) -> str | None:
+        """Return a reason to block the write, or None to allow it."""
+        if not self._workspace.load_config(root).require_approval:
+            return None
+        rel = self._workspace.normalize_rel_path(root, raw_path)
+        if Path(rel).is_absolute() or rel.startswith("../") or rel.startswith(".emb1c/"):
+            return None
+
+        claimed: list[tuple[Plan, TaskItem]] = [
+            (plan, task)
+            for plan in self._plans.list_plans(root)
+            for task in plan.tasks
+            if task.status == "doing"
+        ]
+        reason: str | None
+        if not claimed:
+            reason = (
+                "emb1c: no task is claimed. Create a plan (`emb1c plan create`, "
+                "`emb1c plan add-task --file <paths>`), ask the user to review "
+                ".emb1c/plans/<slug>/PLAN.md and run `emb1c plan approve`, then run "
+                "`emb1c plan next --claim <agent>`."
+            )
+        else:
+            reason = self._scope_reason(rel, claimed)
+        self._state.append_usage(
+            root, {"event": "pre-write", "path": rel, "blocked": reason is not None}
+        )
+        return reason
+
+    @staticmethod
+    def _scope_reason(rel: str, claimed: list[tuple[Plan, TaskItem]]) -> str | None:
+        in_scope = False
+        for plan, task in claimed:
+            if not plan.approved:
+                return (
+                    f"emb1c: plan '{plan.slug}' is not approved. Ask the user to review "
+                    f".emb1c/plans/{plan.slug}/PLAN.md and run `emb1c plan approve "
+                    f"--plan {plan.slug}`."
+                )
+            if not task.files or path_in_scope(rel, task.files):
+                in_scope = True
+        if in_scope:
+            return None
+        files = sorted({f for _, task in claimed for f in task.files})
+        return (
+            f"emb1c: '{rel}' is outside the claimed task files ({', '.join(files)}). "
+            "Add it with `emb1c plan add-task`, get the plan approved again, or edit "
+            "only the listed files."
+        )
+
+    def record(self, root: Path, event: str, **fields: object) -> None:
+        self._state.append_usage(root, {"event": event, **fields})
