@@ -104,6 +104,22 @@ class FileSystemStore:
 
         return created
 
+    def ensure_gitignore(self, root: Path, entries: list[str]) -> tuple[Path, str]:
+        path = root / ".gitignore"
+        if not path.is_file():
+            path.write_text("\n".join(entries) + "\n", encoding="utf-8")
+            return path, "created"
+
+        content = path.read_text(encoding="utf-8", errors="replace")
+        existing = {line.strip().lstrip("/").rstrip("/") for line in content.splitlines()}
+        missing = [e for e in entries if e.strip("/") not in existing]
+        if not missing:
+            return path, "unchanged"
+
+        prefix = "" if not content or content.endswith("\n") else "\n"
+        path.write_text(content + prefix + "\n".join(missing) + "\n", encoding="utf-8")
+        return path, "updated"
+
     def load_config(self, root: Path) -> ProjectConfig:
         config_path = self._emb1c_dir(root) / CONFIG_FILE
         if not config_path.is_file():

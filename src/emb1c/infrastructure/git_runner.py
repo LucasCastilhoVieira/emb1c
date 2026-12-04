@@ -6,7 +6,7 @@ from pathlib import Path
 from emb1c.infrastructure.fs_store import EMB1C_DIR
 
 _IGNORED_PREFIXES = (f"{EMB1C_DIR}/", ".git/")
-_IGNORED_FILES = {"AGENTS.md"}
+_IGNORED_FILES = {"AGENTS.md", ".gitignore"}
 
 
 class SubprocessGitInspector:

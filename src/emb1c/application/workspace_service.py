@@ -34,6 +34,10 @@ class WorkspaceService:
         if sync_agents:
             agents_path, action = self._sync_writer.sync(root)
             details["agents_md"] = f"{agents_path.name} ({action})"
+        ignore_path, ignore_action = self._workspace.ensure_gitignore(
+            root, [".emb1c/", "AGENTS.md"]
+        )
+        details["gitignore"] = f"{ignore_path.name} ({ignore_action})"
         return details
 
     def sync(self, root: Path) -> tuple[Path, str]:
