@@ -49,6 +49,20 @@ class WorkspaceService:
         details["gitignore"] = f"{ignore_path.name} ({ignore_action})"
         return details
 
+    def remove(self, root: Path) -> dict[str, object]:
+        removed = self._workspace.remove_workspace(root)
+        details: dict[str, object] = {
+            "root": str(root),
+            "emb1c_dir": "removed" if removed else "absent",
+        }
+        agents_path, agents_action = self._sync_writer.unsync(root)
+        details["agents_md"] = f"{agents_path.name} ({agents_action})"
+        ignore_path, ignore_action = self._workspace.remove_gitignore_entries(
+            root, GITIGNORE_ENTRIES
+        )
+        details["gitignore"] = f"{ignore_path.name} ({ignore_action})"
+        return details
+
     def sync(self, root: Path) -> tuple[Path, str]:
         return self._sync_writer.sync(root)
 

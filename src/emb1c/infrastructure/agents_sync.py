@@ -31,3 +31,23 @@ class AgentsMdSyncWriter:
         separator = "\n\n" if existing.strip() else ""
         target.write_text(f"{existing.rstrip()}{separator}{PROTOCOL_BLOCK}\n", encoding="utf-8")
         return target, "appended"
+
+    def unsync(self, root: Path) -> tuple[Path, str]:
+        target = root / "AGENTS.md"
+        if not target.is_file():
+            return target, "absent"
+
+        existing = target.read_text(encoding="utf-8")
+        start = existing.find(START_MARKER)
+        end = existing.find(END_MARKER, start + len(START_MARKER)) if start != -1 else -1
+        if start == -1 or end == -1:
+            return target, "unchanged"
+
+        before = existing[:start].rstrip()
+        after = existing[end + len(END_MARKER):].strip()
+        remaining = "\n\n".join(part for part in (before, after) if part)
+        if not remaining:
+            target.unlink()
+            return target, "deleted"
+        target.write_text(remaining + "\n", encoding="utf-8")
+        return target, "updated"

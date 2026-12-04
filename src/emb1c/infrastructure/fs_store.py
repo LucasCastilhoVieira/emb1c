@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -212,6 +213,33 @@ class FileSystemStore:
 
         prefix = "" if not content or content.endswith("\n") else "\n"
         path.write_text(content + prefix + "\n".join(missing) + "\n", encoding="utf-8")
+        return path, "updated"
+
+    def remove_workspace(self, root: Path) -> bool:
+        target = self._emb1c_dir(root)
+        if target.is_symlink():
+            target.unlink()
+            return True
+        if not target.is_dir():
+            return False
+        shutil.rmtree(target)
+        return True
+
+    def remove_gitignore_entries(self, root: Path, entries: list[str]) -> tuple[Path, str]:
+        path = root / ".gitignore"
+        if not path.is_file():
+            return path, "absent"
+
+        content = path.read_text(encoding="utf-8", errors="replace")
+        managed = {e.strip().strip("/") for e in entries}
+        lines = content.splitlines()
+        kept = [line for line in lines if line.strip().lstrip("/").rstrip("/") not in managed]
+        if len(kept) == len(lines):
+            return path, "unchanged"
+        if not any(line.strip() for line in kept):
+            path.unlink()
+            return path, "deleted"
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
         return path, "updated"
 
     def load_config(self, root: Path) -> ProjectConfig:

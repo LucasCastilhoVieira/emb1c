@@ -110,6 +110,25 @@ def init(
     render_message("Workspace .emb1c initialized.", details=details, mode=mode)
 
 
+@app.command(help="Remove .emb1c/, the emb1c block in AGENTS.md and the .gitignore entries added by init.")
+def remove(
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    if not yes:
+        typer.confirm(
+            f"Delete {root / '.emb1c'} (contexts, plans, rules, config) and the emb1c "
+            "entries in AGENTS.md and .gitignore?",
+            abort=True,
+        )
+    details = container.workspace.remove(root)
+    render_message("Workspace .emb1c removed.", details=details, mode=mode)
+
+
 @app.command(help="Create or update the compact emb1c protocol in AGENTS.md.")
 def sync(
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),

@@ -32,6 +32,9 @@ uv run emb1c --help
 emb1c init
 emb1c sync
 
+# Undo init: deletes .emb1c/, the emb1c block in AGENTS.md and the .gitignore entries (asks first; --yes skips)
+emb1c remove
+
 # Find the likely files for a task (local index, zero tokens)
 emb1c brief "add scope filter to rule list" --plain
 
