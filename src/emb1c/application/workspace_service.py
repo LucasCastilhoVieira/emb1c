@@ -53,7 +53,7 @@ class WorkspaceService:
     def sync(self, root: Path) -> tuple[Path, str]:
         return self._sync_writer.sync(root)
 
-    def scan(self, root: Path, max_files: int = 200) -> ScanReport:
+    def scan(self, root: Path, max_files: int = 60) -> ScanReport:
         config = self._workspace.load_config(root)
         return self._scanner.scan(root, config, max_files=max_files)
 

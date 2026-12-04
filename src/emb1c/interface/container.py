@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from emb1c.application.brief_service import BriefService
 from emb1c.application.context_service import ContextService
 from emb1c.application.pack_service import PackService
 from emb1c.application.plan_service import PlanService
@@ -11,6 +12,7 @@ from emb1c.infrastructure.code_scanner import LocalCodeScanner
 from emb1c.infrastructure.fs_store import FileSystemStore
 from emb1c.infrastructure.git_runner import ShellCommandRunner, SubprocessGitInspector
 from emb1c.infrastructure.hashing import Sha256FileHasher
+from emb1c.infrastructure.indexer import LocalSourceIndexer
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,7 @@ class AppContainer:
     context: ContextService
     plan: PlanService
     pack: PackService
+    brief: BriefService
 
 
 def build_container() -> AppContainer:
@@ -45,6 +48,14 @@ def build_container() -> AppContainer:
         scanner=scanner,
         context_service=context_service,
     )
+    brief_service = BriefService(
+        workspace=fs_store,
+        indexer=LocalSourceIndexer(),
+        index_store=fs_store,
+        contexts=fs_store,
+        rules=fs_store,
+        context_service=context_service,
+    )
     workspace_service = WorkspaceService(
         workspace=fs_store,
         rules=fs_store,
@@ -57,4 +68,5 @@ def build_container() -> AppContainer:
         context=context_service,
         plan=plan_service,
         pack=pack_service,
+        brief=brief_service,
     )

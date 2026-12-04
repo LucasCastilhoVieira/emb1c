@@ -6,17 +6,10 @@ START_MARKER = "<!-- emb1c:start -->"
 END_MARKER = "<!-- emb1c:end -->"
 
 PROTOCOL_BLOCK = f"""{START_MARKER}
-# emb1c — Project Protocol
-
-This repository uses the `emb1c` CLI for shared project memory (`.emb1c/`), task orchestration, and token savings.
-
-## Required workflow
-1. **Map locally at zero token cost:** run `emb1c scan --plain` and `emb1c context list --plain` before reading files.
-2. **Refresh stale context (`STALE`):** if a relevant topic is marked `STALE`, inspect the `changed` files and update it via `emb1c context add <topic> ...`.
-3. **Plan before coding:** use `emb1c plan create "<title>" --quick` for small changes, or create a full plan with `emb1c plan add-task`.
-4. **Pack surgical context per task:** run `emb1c plan next --claim <agent-name> --plain` followed by `emb1c pack --task <id> --plain` (includes scoped rules, relevant context, and code skeletons).
-5. **Finish with quality gates:** run `emb1c done <id> --summary "<short summary>"` (runs checks, validates Git scope, and updates `handoff.md`).
-6. **Persist durable knowledge:** record module pitfalls with `emb1c rule add --scope "<glob>" "..."` and architecture/API notes with `emb1c context add`.
+# emb1c
+Before searching or reading code for a task, run `emb1c brief "<task in plain words>" --plain`. It lists the likely files with line ranges, plus scoped rules and context. Trust `confidence=high`; with `low`, verify with grep.
+Optional tracking: `emb1c plan create "<title>" --quick --file <paths>`, then `emb1c done 01 --summary "..."` (runs checks and the scope gate).
+Save durable notes with `emb1c context add <topic> --summary "..." --covers <file>` and `emb1c rule add --scope "<glob>" "..."`.
 {END_MARKER}"""
 
 

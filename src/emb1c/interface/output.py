@@ -12,6 +12,7 @@ from rich.table import Table
 from emb1c.domain.entities import (
     ROLE_GUIDELINES,
     ContextDoc,
+    BriefResult,
     ContextSummary,
     PackResult,
     Plan,
@@ -359,6 +360,15 @@ def render_rules_list(rules: list[ScopedRule], mode: OutputMode) -> None:
     console.print(table)
 
 
+def _scan_entries(report: ScanReport) -> list[str]:
+    entries: list[tuple[str, str]] = [(f, f) for f in report.files]
+    for d in report.directories:
+        exts = ",".join(f"{k}:{v}" for k, v in d.by_extension.items())
+        label = f"{d.path}(+{d.dirs} more dirs)" if d.more else d.path
+        entries.append((d.path + ("\uffff" if d.more else ""), f"{label}|{d.files} files|{exts}"))
+    return [text for _, text in sorted(entries, key=lambda e: e[0])]
+
+
 def render_scan(report: ScanReport, mode: OutputMode) -> None:
     if mode == "json":
         render_json(report.model_dump())
@@ -366,9 +376,12 @@ def render_scan(report: ScanReport, mode: OutputMode) -> None:
 
     if mode == "plain":
         print(f"stack={','.join(report.stack)}")
-        print(f"total_files={report.total_files}|shown={report.shown_files}")
-        for f in report.files:
-            print(f)
+        print(
+            f"total_files={report.total_files}|shown={report.shown_files}"
+            f"|dirs={len(report.directories)}"
+        )
+        for line in _scan_entries(report):
+            print(line)
         return
 
     console = Console()
@@ -379,8 +392,8 @@ def render_scan(report: ScanReport, mode: OutputMode) -> None:
         f"[dim]Extensions:[/] {exts or '-'}"
     )
     console.print(Panel(header, title="emb1c scan (0 tokens)", border_style="cyan", expand=False))
-    for f in report.files:
-        console.print(f"  {f}")
+    for line in _scan_entries(report):
+        console.print(f"  {line}")
 
 
 def render_skeleton(rel_path: str, skeleton: str, mode: OutputMode) -> None:
@@ -423,4 +436,23 @@ def render_pack(result: PackResult, mode: OutputMode) -> None:
             expand=False,
         )
     )
+    console.print(result.content)
+
+
+def render_brief(result: BriefResult, mode: OutputMode) -> None:
+    if mode == "json":
+        render_json(result.model_dump())
+        return
+
+    if mode == "plain":
+        print(result.content)
+        return
+
+    console = Console()
+    color = {"high": "green", "medium": "yellow", "low": "red"}[result.confidence]
+    meta = (
+        f"[bold {color}]confidence: {result.confidence}[/]  "
+        f"[dim]{result.tokens}/{result.max_tokens} tokens | indexed {result.indexed_files} files[/]"
+    )
+    console.print(Panel(meta, title="emb1c brief", border_style=color, expand=False))
     console.print(result.content)

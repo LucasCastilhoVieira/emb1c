@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import ast
+import heapq
 import os
 import re
 from collections import Counter
 from pathlib import Path
 
-from emb1c.domain.entities import ProjectConfig, ScanReport
+from emb1c.domain.entities import DirSummary, ProjectConfig, ScanReport
 
 _STACK_MANIFESTS = {
     "pyproject.toml": "Python",
@@ -16,6 +17,26 @@ _STACK_MANIFESTS = {
     "Cargo.toml": "Rust",
     "go.mod": "Go",
     "Dockerfile": "Docker",
+}
+
+_EXT_STACK = {
+    ".py": "Python",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".js": "JavaScript",
+    ".jsx": "JavaScript",
+    ".mjs": "JavaScript",
+    ".rs": "Rust",
+    ".go": "Go",
+    ".java": "Java",
+    ".kt": "Kotlin",
+    ".cs": "C#",
+    ".rb": "Ruby",
+    ".php": "PHP",
+    ".swift": "Swift",
+    ".c": "C/C++",
+    ".cpp": "C/C++",
+    ".h": "C/C++",
 }
 
 _JS_TS_SIG_RE = re.compile(
@@ -89,40 +110,150 @@ class LocalCodeScanner:
 
         return "\n".join(source.splitlines()[:20])
 
-    def scan(self, root: Path, config: ProjectConfig, max_files: int = 200) -> ScanReport:
+    def scan(self, root: Path, config: ProjectConfig, max_files: int = 60) -> ScanReport:
         ignore_set = set(config.ignore)
+        nodes = _walk_tree(root, ignore_set)
+        top = nodes[""]
+
         detected_stack: list[str] = []
         for manifest, label in _STACK_MANIFESTS.items():
             if (root / manifest).exists() and label not in detected_stack:
                 detected_stack.append(label)
+        for label in _stack_from_extensions(top.ext, top.total):
+            if label not in detected_stack:
+                detected_stack.append(label)
 
-        files: list[str] = []
-        ext_counter: Counter[str] = Counter()
-        truncated = False
-
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(
-                d for d in dirnames if d not in ignore_set and not d.startswith(".")
-            )
-            rel_dir = Path(dirpath).relative_to(root)
-
-            for fname in sorted(filenames):
-                if fname in ignore_set:
-                    continue
-                rel_path = (rel_dir / fname).as_posix() if str(rel_dir) != "." else fname
-                ext = Path(fname).suffix.lower() or "(no-ext)"
-                ext_counter[ext] += 1
-                if len(files) < max_files:
-                    files.append(rel_path)
-                else:
-                    truncated = True
+        files, directories = _select_entries(nodes, max(1, max_files))
 
         return ScanReport(
             root=str(root),
             stack=detected_stack or ["Generic"],
-            total_files=sum(ext_counter.values()),
+            total_files=top.total,
             shown_files=len(files),
-            truncated=truncated,
-            by_extension=dict(ext_counter.most_common(10)),
+            truncated=bool(directories),
+            by_extension=dict(top.ext.most_common(10)),
             files=files,
+            directories=directories,
         )
+
+
+class _Node:
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.files: list[str] = []
+        self.children: list[str] = []
+        self.total = 0
+        self.ext: Counter[str] = Counter()
+
+
+def _join(parent: str, name: str) -> str:
+    return f"{parent}/{name}" if parent else name
+
+
+def _walk_tree(root: Path, ignore_set: set[str]) -> dict[str, _Node]:
+    nodes: dict[str, _Node] = {}
+    order: list[str] = []
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel = Path(dirpath).relative_to(root).as_posix()
+        rel = "" if rel == "." else rel
+        dirnames[:] = sorted(d for d in dirnames if d not in ignore_set and not d.startswith("."))
+        node = _Node(rel)
+        node.children = [_join(rel, d) for d in dirnames]
+        for fname in sorted(filenames):
+            if fname in ignore_set:
+                continue
+            node.files.append(_join(rel, fname))
+            node.ext[Path(fname).suffix.lower() or "(no-ext)"] += 1
+        node.total = len(node.files)
+        nodes[rel] = node
+        order.append(rel)
+
+    for rel in reversed(order):
+        node = nodes[rel]
+        for child_path in node.children:
+            child = nodes[child_path]
+            node.total += child.total
+            node.ext.update(child.ext)
+    return nodes
+
+
+def _select_entries(
+    nodes: dict[str, _Node], budget: int
+) -> tuple[list[str], list[DirSummary]]:
+    root = nodes[""]
+    expanded: set[str] = {""}
+    hidden: dict[str, list[str]] = {}
+    count = len(root.files) + sum(1 for c in root.children if nodes[c].total)
+    heap: list[tuple[int, str]] = [
+        (-nodes[c].total, c) for c in root.children if nodes[c].total
+    ]
+    heapq.heapify(heap)
+
+    while heap:
+        _, path = heapq.heappop(heap)
+        node = nodes[path]
+        live = sorted(
+            (c for c in node.children if nodes[c].total),
+            key=lambda c: (-nodes[c].total, c),
+        )
+        room = budget - (count - 1)
+        if len(node.files) + len(live) <= room:
+            kept = live
+        elif len(live) > 1 and len(node.files) + 2 <= room:
+            shown = room - len(node.files) - 1
+            kept = live[:shown]
+            hidden[path] = live[shown:]
+        else:
+            continue
+        count = count - 1 + len(node.files) + len(kept) + (1 if path in hidden else 0)
+        expanded.add(path)
+        for child_path in kept:
+            heapq.heappush(heap, (-nodes[child_path].total, child_path))
+
+    files: list[str] = []
+    directories: list[DirSummary] = []
+    for path in expanded:
+        node = nodes[path]
+        files.extend(node.files)
+        skipped = set(hidden.get(path, []))
+        for child_path in node.children:
+            child = nodes[child_path]
+            if child_path in expanded or child_path in skipped or not child.total:
+                continue
+            directories.append(
+                DirSummary(
+                    path=f"{child_path}/",
+                    files=child.total,
+                    by_extension=dict(child.ext.most_common(3)),
+                )
+            )
+        if skipped:
+            agg_ext: Counter[str] = Counter()
+            for child_path in skipped:
+                agg_ext.update(nodes[child_path].ext)
+            directories.append(
+                DirSummary(
+                    path=f"{path}/" if path else "./",
+                    files=sum(nodes[c].total for c in skipped),
+                    dirs=len(skipped),
+                    more=True,
+                    by_extension=dict(agg_ext.most_common(3)),
+                )
+            )
+    return sorted(files), sorted(directories, key=lambda d: (d.path, d.more))
+
+
+def _stack_from_extensions(ext: Counter[str], total: int) -> list[str]:
+    if total <= 0:
+        return []
+    by_label: Counter[str] = Counter()
+    for extension, count in ext.items():
+        label = _EXT_STACK.get(extension)
+        if label:
+            by_label[label] += count
+    return [
+        label
+        for label, count in by_label.most_common()
+        if count >= 3 and count / total >= 0.1
+    ]

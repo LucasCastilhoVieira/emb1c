@@ -27,6 +27,7 @@ from emb1c.domain.errors import (
     WorkspaceNotInitializedError,
 )
 from emb1c.domain.rules import slugify, validate_topic
+from emb1c.domain.search import FileIndex, IndexedFile, Symbol
 
 EMB1C_DIR = ".emb1c"
 CONTEXT_DIR = "general-context"
@@ -37,6 +38,8 @@ INDEX_FILE = "INDEX.md"
 PLAN_FILE = "plan.json"
 HANDOFF_FILE = "handoff.md"
 LOCK_FILE = ".lock"
+INDEX_JSON_FILE = "index.json"
+INDEX_VERSION = 2
 LOCK_TIMEOUT_SECONDS = 10.0
 
 
@@ -289,6 +292,47 @@ class FileSystemStore:
 
         atomic_write_text(index_path, "\n".join(lines) + "\n")
         return index_path
+
+    def load_index(self, root: Path) -> FileIndex | None:
+        path = self._emb1c_dir(root) / INDEX_JSON_FILE
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if raw.get("version") != INDEX_VERSION:
+                return None
+            return {
+                rel: IndexedFile(
+                    path=rel,
+                    size=size,
+                    mtime_ns=mtime_ns,
+                    summary=summary,
+                    symbols=[Symbol(n, k, s, e) for n, k, s, e in symbols],
+                    symbol_tokens=tokens,
+                )
+                for rel, (size, mtime_ns, summary, symbols, tokens) in raw["files"].items()
+            }
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def save_index(self, root: Path, index: FileIndex) -> Path:
+        self._ensure_initialized(root)
+        path = self._emb1c_dir(root) / INDEX_JSON_FILE
+        payload = {
+            "version": INDEX_VERSION,
+            "files": {
+                rel: [
+                    entry.size,
+                    entry.mtime_ns,
+                    entry.summary,
+                    [[s.name, s.kind, s.start, s.end] for s in entry.symbols],
+                    entry.symbol_tokens,
+                ]
+                for rel, entry in index.items()
+            },
+        }
+        atomic_write_text(path, json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+        return path
 
     def save_plan(self, root: Path, plan: Plan) -> Path:
         self._ensure_initialized(root)

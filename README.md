@@ -27,13 +27,17 @@ uv run emb1c --help
 ## Quickstart
 
 ```bash
-# Initialize .emb1c/ and generate AGENTS.md (~20 lines, natively read by Kiro and other agents)
+# Initialize .emb1c/ and generate AGENTS.md (4 lines, natively read by Kiro and other agents)
 # Also creates or updates .gitignore with .emb1c/ and AGENTS.md
 emb1c init
 emb1c sync
 
+# Find the likely files for a task (local index, zero tokens)
+emb1c brief "add scope filter to rule list" --plain
+
 # Map the repo locally at zero token cost or extract a code skeleton
 emb1c scan
+emb1c scan --max-files 120
 emb1c scan --skeleton src/api/auth.py
 
 # Living shared memory with automatic SHA-256 STALE detection
@@ -61,7 +65,7 @@ emb1c plan add-task "Refactor API" --file src/api
 emb1c plan release 01 --agent kiro-1
 
 # Surgical token-budgeted context packing
-emb1c pack --task 01 --max-tokens 2000
+emb1c pack --task 01 --max-tokens 200
 
 # Complete task with quality gates (configured checks + Git scope check) and handoff.md update
 emb1c done 01 --summary "Implemented /login endpoint with tests"
@@ -93,3 +97,26 @@ Stale claims are only reported. Free the task with `emb1c plan release <id> --fo
 - File locking between in-progress tasks detects overlap between files, directories and globs.
 - Every command resolves the project root by walking up to the nearest `.emb1c/` (then `.git`). `status`, `plan next` and the mutation commands print `root=` in `--plain` and `"root"` in `--json`, so you can confirm which project they touched.
 - `emb1c done` ignores `.emb1c/`, `AGENTS.md` and `.gitignore` when checking for out-of-scope changes.
+
+## Scan output on large repositories
+
+`emb1c scan` lists at most `--max-files` entries (default 60). When the project has more files than that, it expands the largest directories first and replaces the rest with one line per directory (`src/pkg0/|50 files|.py:50`). Directories that do not fit are grouped as `src/(+43 more dirs)|2150 files|.py:2150`. Every file is accounted for in the totals, so the output never looks complete when it is not. The stack comes from manifests (`pyproject.toml`, `package.json`, ...) and, when absent, from file extensions (a language needs at least 3 files and 10% of the project).
+
+## `emb1c brief`
+
+`emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/index.json` (symbol names with line ranges, paths, docstring summaries for Python, JS and TS; other languages are indexed by path only). The index updates incrementally from file size and mtime.
+
+Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower unless the task mentions tests). The output has the top files with the matching symbols and their line ranges, the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
+
+`confidence` says how much to trust the result. With `low`, the brief lists candidates only, reports the task words it did not find in the code (`not_found_in_code=`), and asks for verification with grep. Tasks written in a language different from the code identifiers (for example Portuguese words over English names) match poorly. Context summaries and bodies help as a bridge when they cover the right files.
+
+Measured on the Git history of public projects (commit message as the task, changed source files as the answer, top 5 results):
+
+| Project | Files | Cases | Hit in top 5 | Random | First result right |
+| --- | --- | --- | --- | --- | --- |
+| pytest | 274 | 1097 | 70% | 2% | 48% |
+| flask | 83 | 540 | 65% | 9% | 30% |
+| requests | 37 | 338 | 68% | 16% | 35% |
+| click | 91 | 637 | 74% | 9% | 47% |
+
+Thresholds were tuned on pytest only. In every project `high` hit more often than `medium`, and `medium` more often than `low`. These numbers measure file selection, not token savings.

@@ -11,6 +11,7 @@ from emb1c.domain.entities import (
     ScanReport,
     ScopedRule,
 )
+from emb1c.domain.search import FileIndex
 
 
 class WorkspaceStore(Protocol):
@@ -48,7 +49,7 @@ class FileHasher(Protocol):
 
 
 class CodeScanner(Protocol):
-    def scan(self, root: Path, config: ProjectConfig, max_files: int = 200) -> ScanReport: ...
+    def scan(self, root: Path, config: ProjectConfig, max_files: int = 60) -> ScanReport: ...
     def extract_skeleton(self, file_path: Path) -> str: ...
 
 
@@ -62,3 +63,14 @@ class CommandRunner(Protocol):
 
 class AgentSyncWriter(Protocol):
     def sync(self, root: Path) -> tuple[Path, str]: ...
+
+
+class SourceIndexer(Protocol):
+    def update(
+        self, root: Path, config: ProjectConfig, previous: FileIndex | None
+    ) -> tuple[FileIndex, bool]: ...
+
+
+class IndexStore(Protocol):
+    def load_index(self, root: Path) -> FileIndex | None: ...
+    def save_index(self, root: Path, index: FileIndex) -> Path: ...

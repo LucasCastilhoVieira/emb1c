@@ -122,6 +122,14 @@ class PackResult(BaseModel):
     truncated_sections: list[str] = Field(default_factory=list)
 
 
+class DirSummary(BaseModel):
+    path: str
+    files: int
+    dirs: int = 0
+    more: bool = False
+    by_extension: dict[str, int] = Field(default_factory=dict)
+
+
 class ScanReport(BaseModel):
     root: str
     stack: list[str]
@@ -130,3 +138,31 @@ class ScanReport(BaseModel):
     truncated: bool
     by_extension: dict[str, int]
     files: list[str]
+    directories: list[DirSummary] = Field(default_factory=list)
+
+
+class BriefFile(BaseModel):
+    path: str
+    score: float
+    matched: list[str] = Field(default_factory=list)
+    symbols: list[str] = Field(default_factory=list)
+
+
+class BriefContext(BaseModel):
+    topic: str
+    status: StaleState
+    summary: str
+
+
+class BriefResult(BaseModel):
+    task: str
+    confidence: Literal["high", "medium", "low"]
+    files: list[BriefFile] = Field(default_factory=list)
+    unknown_terms: list[str] = Field(default_factory=list)
+    rules: list[str] = Field(default_factory=list)
+    contexts: list[BriefContext] = Field(default_factory=list)
+    indexed_files: int = 0
+    max_tokens: int
+    tokens: int
+    truncated: bool = False
+    content: str = ""

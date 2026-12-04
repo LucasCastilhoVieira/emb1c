@@ -13,6 +13,7 @@ from emb1c.interface.output import (
     OutputMode,
     render_context_doc,
     render_context_list,
+    render_brief,
     render_message,
     render_pack,
     render_plans_list,
@@ -411,7 +412,9 @@ def status(
 
 @app.command(help="Scan repository locally (0 tokens) or extract a code skeleton.")
 def scan(
-    max_files: int = typer.Option(200, "--max-files", help="Maximum files to list."),
+    max_files: int = typer.Option(
+        60, "--max-files", help="Maximum entries (files or directory summaries) to list."
+    ),
     skeleton: Optional[str] = typer.Option(
         None, "--skeleton", "-k", help="Extract code skeleton (signatures/types) of one file."
     ),
@@ -488,6 +491,28 @@ def rule_list(
     except Emb1cError as exc:
         _fail(exc, mode)
     render_rules_list(rules, mode=mode)
+
+
+@app.command(help="Find the most likely files for a task (local index, 0 tokens) with scoped rules and context.")
+def brief(
+    task: str = typer.Argument(..., help="Task description, in plain words."),
+    max_files: int = typer.Option(5, "--files", "-n", min=1, help="Maximum candidate files."),
+    max_tokens: Optional[int] = typer.Option(None, "--max-tokens", "-m", help="Token budget limit."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        result = container.brief.build_brief(
+            root=find_project_root(),
+            task=task,
+            max_files=max_files,
+            max_tokens=max_tokens,
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_brief(result, mode=mode)
 
 
 @app.command(help="Build a token-budgeted context pack for a task.")
