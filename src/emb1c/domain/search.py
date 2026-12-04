@@ -30,6 +30,7 @@ CONTEXT_BONUS_WEIGHT = 2.0
 SAME_SYMBOL_WEIGHT = 1.5
 REFINE_TOP = 100
 TEST_FILE_FACTOR = 0.5
+DOC_FILE_FACTOR = 0.8
 TEST_FILE_FACTOR_WHEN_MENTIONED = 0.8
 _TEST_DIRS = frozenset({"test", "tests", "testing", "__tests__", "spec", "specs"})
 MAX_SYMBOLS_PER_FILE = 3
@@ -145,6 +146,28 @@ def is_test_path(path: str) -> bool:
     )
 
 
+DOC_SUFFIXES = frozenset(
+    {".md", ".markdown", ".rst", ".yaml", ".yml", ".toml", ".json", ".sql", ".ini", ".cfg"}
+)
+DOC_NAMES = frozenset({"dockerfile", "makefile", "requirements.txt"})
+DOC_INTENT = frozenset(
+    {
+        "readme", "doc", "documentation", "docs", "config", "configuration", "yaml", "json",
+        "toml", "markdown", "changelog", "install", "installation", "docker", "dockerfile",
+        "makefile", "setting", "sql", "schema", "migration", "dependency", "requirement",
+        "ci", "workflow", "license", "ini", "cfg", "rst",
+    }
+)
+
+
+def is_doc_path(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1].lower()
+    if name in DOC_NAMES:
+        return True
+    dot = name.rfind(".")
+    return dot > 0 and name[dot:] in DOC_SUFFIXES
+
+
 def _path_tokens(path: str) -> set[str]:
     stem = path.rsplit(".", 1)[0] if "." in path.rsplit("/", 1)[-1] else path
     return set(tokenize(stem))
@@ -252,6 +275,10 @@ def search(
     test_factor = (
         TEST_FILE_FACTOR_WHEN_MENTIONED if "test" in query_terms else TEST_FILE_FACTOR
     )
+    wants_docs = any(t in DOC_INTENT for t in query_terms) or any(
+        f in DOC_INTENT for unit in units for f in unit
+    )
+    doc_factor = 1.0 if wants_docs else DOC_FILE_FACTOR
 
     preliminary: list[tuple[float, str, float, list[str]]] = []
     for path, tokens in per_file.items():
@@ -276,7 +303,11 @@ def search(
                 matched.append(chosen)
         if not matched:
             continue
-        factor = test_factor if is_test_path(path) else 1.0
+        factor = 1.0
+        if is_test_path(path):
+            factor = test_factor
+        if is_doc_path(path):
+            factor = min(factor, doc_factor)
         preliminary.append((score * factor + bonuses.get(path, 0.0), path, factor, matched))
 
     preliminary.sort(key=lambda item: (-item[0], item[1]))

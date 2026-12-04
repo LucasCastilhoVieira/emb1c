@@ -287,6 +287,7 @@ comentário|comentario: comment
 anexo: attachment
 imagem: image,img
 documento: document,doc
+documentação|documentacao: documentation,doc,docs,readme
 planilha: sheet,spreadsheet
 agente|agentes: agent
 abandonada|abandonado|órfã|orfa: stale,abandoned,orphan

@@ -44,6 +44,8 @@ emb1c scan --skeleton src/api/auth.py
 emb1c context add api-rules --summary "JWT auth and error conventions" --covers src/api/auth.py --body "Use Depends(get_current_user)."
 emb1c context list
 emb1c context show api-rules
+# After checking that a STALE context still matches the code, recompute its hashes
+emb1c context refresh api-rules
 emb1c context remove api-rules
 
 # Path-scoped rules/pitfalls automatically injected by emb1c pack
@@ -108,9 +110,9 @@ Stale claims are only reported. Free the task with `emb1c plan release <id> --fo
 
 ## `emb1c brief`
 
-`emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/index.json` (symbol names with line ranges, paths and docstring summaries for Python, JS/TS, Go, Rust, Java, C#, Kotlin, PHP, Swift, Ruby, C and C++; other file types are indexed by path only). The index updates incrementally from file size and mtime.
+`emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/index.json` (symbol names with line ranges, paths and docstring summaries for Python, JS/TS, Go, Rust, Java, C#, Kotlin, PHP, Swift, Ruby, C and C++; other code files are indexed by path only). Documentation and configuration files (`.md`, `.rst`, `.yaml`, `.toml`, `.json`, `.ini`, `.sql`, `Dockerfile`, `Makefile`, `requirements.txt`) are indexed by path and by their headings or top-level keys; lock files and minified files are skipped. The index updates incrementally from file size and mtime.
 
-Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower, and less so when the task mentions tests). The output has the top files with the matching symbols and their line ranges, up to 3 related test files (`test=`), the files that reference the matched symbols (`used_by=`), the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
+Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower, and less so when the task mentions tests; documentation and config files rank slightly lower unless the task mentions docs, config, install, and similar words). The output has the top files with the matching symbols and their line ranges, up to 3 related test files (`test=`), the files that reference the matched symbols (`used_by=`), the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
 
 `confidence` says how much to trust the result. With `low`, the brief lists candidates only, reports the task words it did not find in the code (`not_found_in_code=`), and asks for verification with grep. Tasks written in Portuguese are bridged to English identifiers by a built-in vocabulary of about 450 common programming words (verb forms and plurals included). Domain words the vocabulary does not know show up in `not_found_in_code=`. Add them to `glossary` in `.emb1c/config.yaml`:
 
@@ -123,25 +125,61 @@ Context summaries and bodies also help as a bridge when they cover the right fil
 
 Measured on the Git history of public projects (commit message as the task, changed source files as the answer, top 5 results):
 
-| Project | Files | Cases | Hit in top 5 | Random | First result right |
+| Project | Indexed files | Cases | Hit in top 5 | Random | First result right |
 | --- | --- | --- | --- | --- | --- |
-| pytest | 274 | 1097 | 70% | 2% | 48% |
-| flask | 83 | 540 | 65% | 9% | 30% |
-| requests | 37 | 338 | 68% | 16% | 35% |
-| click | 91 | 637 | 74% | 9% | 47% |
+| pytest | 594 | 1097 | 71% | 1% | 49% |
+| flask | 177 | 540 | 63% | 4% | 28% |
+| requests | 71 | 338 | 67% | 8% | 32% |
+| click | 145 | 637 | 74% | 5% | 45% |
 
 Thresholds were tuned on pytest only. In every project `high` hit more often than `medium`, and `medium` more often than `low`. These numbers measure file selection, not token savings.
 
 Other languages, same method (path-only index versus symbol index):
 
-| Project | Language | Files | Cases | Path only | With symbols |
+| Project | Language | Indexed files | Cases | Path only | With symbols |
 | --- | --- | --- | --- | --- | --- |
-| gin | Go | 99 | 834 | 42% | 71% |
-| gson | Java | 271 | 960 | 35% | 54% |
-| ripgrep | Rust | 106 | 510 | 45% | 44% |
+| gin | Go | 111 | 834 | 42% | 71% |
+| gson | Java | 285 | 960 | 35% | 54% |
+| ripgrep | Rust | 141 | 510 | 44% | 44% |
 
-Rust shows no gain because a few very large files (for example `crates/core/flags/defs.rs`, 1100+ symbols) match almost any word. Length normalization fixed ripgrep but made the other six projects worse, so it is not applied.
+Rust shows no gain because a few very large files (for example `crates/core/flags/defs.rs`, 1100+ symbols) match almost any word, and in ripgrep `high` is not more accurate than `medium`. Length normalization fixed ripgrep but made the other six projects worse, so it is not applied.
+
+Tasks about documentation or configuration files (commits that changed them) are found much less often: hit in top 5 is 14% (pytest), 23% (flask), 31% (requests) and 22% (click), against 1% to 8% for random picks. Treat the result as a hint.
 
 Portuguese tasks over English code, measured on emb1c itself (12 tasks written after the vocabulary was frozen): hit in top 5 went from 1/12 to 9/12. The sample is small and comes from one author.
 
 `related_tests` finds a changed test file in the top 3 in 76% to 79% of commits that changed both source and tests (pytest, flask, click). It does not find tests that only assert on output text, so keep `checks` configured and run `emb1c check` before finishing.
+
+## Reproducing the measurements
+
+`scripts/eval_brief.py` evaluates the ranking against the Git history of any local repository. Run it from this repository after changing `src/emb1c/domain/search.py`, the indexer or the vocabulary:
+
+```bash
+git clone --filter=blob:none https://github.com/pallets/flask.git /tmp/flask
+
+# commit message as task, changed source files as the answer
+uv run python scripts/eval_brief.py history /tmp/flask
+
+# only count answers under a path; compare with a path-only index
+uv run python scripts/eval_brief.py history /tmp/pytest --src-prefix src/
+uv run python scripts/eval_brief.py history /tmp/gin --no-symbols
+
+# tasks that changed documentation or config files
+uv run python scripts/eval_brief.py history /tmp/flask --kind docs
+
+# related test discovery (hit in top 3)
+uv run python scripts/eval_brief.py tests /tmp/pytest --src-prefix src/ --test-prefix testing/ --limit 3
+
+# Portuguese tasks written by hand (answers are emb1c's own files and may need updating after renames)
+uv run python scripts/eval_brief.py cases . scripts/cases/emb1c_pt.json
+uv run python scripts/eval_brief.py cases . scripts/cases/emb1c_pt.json --no-vocab
+
+# try a different constant without editing the code
+uv run python scripts/eval_brief.py history /tmp/flask --tune DOC_FILE_FACTOR=0.5
+```
+
+The index is built from the current checkout, so commits that touched files that no longer exist are skipped. Use the same repositories before and after a change.
+
+## What `pack` reports
+
+`emb1c pack` prints `pack_tokens`, `overhead_tokens`, `raw_tokens` and `saved`, always marked `estimated`. Tokens are estimated as 1 per 4 characters, which is a rough rule and can be off by 20% or more for code. `raw_tokens` is the cost of reading every context body plus the full text of the task files. `overhead_tokens` is the size of `AGENTS.md`, which the agent loads in every session, and it is counted against the pack. `saved` is the comparison of `pack_tokens + overhead_tokens` with `raw_tokens`. It is not a measurement of what an agent would actually spend, since agents rarely read everything. In an A/B test on pytest (2 runs per side), credits per task averaged 3.9 without emb1c and 3.4 with it, which is within the run-to-run noise.

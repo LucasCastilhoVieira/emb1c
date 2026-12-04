@@ -16,6 +16,7 @@ from emb1c.domain.rules import estimate_tokens, match_rules_for_files, truncate_
 from emb1c.domain.search import (
     Candidate,
     context_bonus_for,
+    is_doc_path,
     is_test_path,
     reference_names,
     search,
@@ -85,7 +86,7 @@ class BriefService:
         used_by: list[BriefReference] = []
         if confidence != "low":
             shown = set(paths)
-            test_index = {p: e for p, e in index.items() if is_test_path(p) and p not in shown}
+            test_index = {p: e for p, e in index.items() if is_test_path(p) and not is_doc_path(p) and p not in shown}
             test_outcome = search(test_index, task, limit=MAX_RELATED_TESTS, aliases=alias_fn)
             related_tests = [self._to_brief_file(c) for c in test_outcome.candidates]
 

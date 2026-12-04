@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from emb1c.domain.search import FileIndex, Reference
+from emb1c.domain.search import FileIndex, Reference, is_doc_path
 
 MAX_SCAN_BYTES = 40_000_000
 MAX_FILE_BYTES = 300_000
@@ -24,7 +24,7 @@ class LocalReferenceFinder:
         per_file: dict[str, dict[str, int]] = {}
         scanned = 0
         for rel, entry in index.items():
-            if rel in exclude or entry.size > MAX_FILE_BYTES:
+            if rel in exclude or entry.size > MAX_FILE_BYTES or is_doc_path(rel):
                 continue
             scanned += entry.size
             if scanned > MAX_SCAN_BYTES:

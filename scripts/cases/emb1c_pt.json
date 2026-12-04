@@ -1,0 +1,14 @@
+[
+  {"task": "mostrar o diretório raiz detectado nos comandos", "gold": ["src/emb1c/infrastructure/fs_store.py", "src/emb1c/interface/cli.py", "src/emb1c/interface/output.py"]},
+  {"task": "salvar a lista de símbolos de cada arquivo em disco", "gold": ["src/emb1c/infrastructure/fs_store.py", "src/emb1c/infrastructure/indexer.py"]},
+  {"task": "contar quantos arquivos de cada extensão existem", "gold": ["src/emb1c/infrastructure/code_scanner.py"]},
+  {"task": "recusar a liberação quando o dono for outro agente", "gold": ["src/emb1c/domain/rules.py"]},
+  {"task": "apagar a regra pelo identificador", "gold": ["src/emb1c/application/workspace_service.py", "src/emb1c/interface/cli.py", "src/emb1c/domain/rules.py"]},
+  {"task": "atualizar o resumo do contexto quando o arquivo mudar", "gold": ["src/emb1c/application/context_service.py", "src/emb1c/infrastructure/fs_store.py"]},
+  {"task": "ignorar diretórios ocultos ao percorrer o projeto", "gold": ["src/emb1c/infrastructure/code_scanner.py", "src/emb1c/infrastructure/indexer.py"]},
+  {"task": "dividir o texto da tarefa em palavras", "gold": ["src/emb1c/domain/search.py"]},
+  {"task": "gerar a mensagem de erro quando o espaço de trabalho não foi inicializado", "gold": ["src/emb1c/infrastructure/fs_store.py", "src/emb1c/domain/errors.py"]},
+  {"task": "rodar comandos do shell com tempo máximo", "gold": ["src/emb1c/infrastructure/git_runner.py"]},
+  {"task": "escolher a próxima tarefa disponível respeitando dependências", "gold": ["src/emb1c/domain/rules.py", "src/emb1c/application/plan_service.py"]},
+  {"task": "montar o pacote de contexto limitado por orçamento", "gold": ["src/emb1c/application/pack_service.py"]}
+]

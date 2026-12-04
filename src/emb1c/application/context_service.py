@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 
 from emb1c.domain.entities import ContextDoc, ContextSummary, StaleStatus
-from emb1c.domain.errors import ResourceNotFoundError
+from emb1c.domain.errors import ResourceNotFoundError, ValidationError
 from emb1c.domain.ports import ContextStore, FileHasher, WorkspaceStore
 from emb1c.domain.rules import validate_topic
 
@@ -91,6 +91,24 @@ class ContextService:
         with self._workspace.locked(root):
             saved_path = self._contexts.save_context(root, doc)
         return doc, saved_path, missing
+
+    def refresh(self, root: Path, topic: str) -> tuple[ContextDoc, list[str]]:
+        slug = validate_topic(topic)
+        doc = self._contexts.load_context(root, slug)
+        if not doc.covers:
+            raise ValidationError(f"Context '{slug}' covers no files, so there is nothing to refresh.")
+        stale = self.check_staleness(root, doc)
+        if stale.missing_files:
+            raise ValidationError(
+                f"Cannot refresh '{slug}': covered file(s) no longer exist: "
+                f"{', '.join(stale.missing_files)}. Re-create it with 'emb1c context add'."
+            )
+        hashes, _ = self._hasher.hash_files(root, doc.covers)
+        doc.hashes = hashes
+        doc.updated_at = date.today().isoformat()
+        with self._workspace.locked(root):
+            self._contexts.save_context(root, doc)
+        return doc, stale.changed_files
 
     def remove(self, root: Path, topic: str) -> str:
         slug = validate_topic(topic)

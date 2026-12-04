@@ -39,7 +39,7 @@ PLAN_FILE = "plan.json"
 HANDOFF_FILE = "handoff.md"
 LOCK_FILE = ".lock"
 INDEX_JSON_FILE = "index.json"
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 LOCK_TIMEOUT_SECONDS = 10.0
 
 

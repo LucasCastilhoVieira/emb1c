@@ -113,8 +113,10 @@ class PackResult(BaseModel):
     task_id: str
     content: str
     pack_tokens: int
+    overhead_tokens: int = 0
     raw_tokens: int
     saved_pct: float
+    estimated: bool = True
     max_tokens: int
     included_contexts: list[str] = Field(default_factory=list)
     stale_contexts: list[str] = Field(default_factory=list)

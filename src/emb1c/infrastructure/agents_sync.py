@@ -9,7 +9,7 @@ PROTOCOL_BLOCK = f"""{START_MARKER}
 # emb1c
 Before searching or reading code for a task, run `emb1c brief "<task in plain words>" --plain`. It lists the likely files with line ranges, plus scoped rules and context. Trust `confidence=high`; with `low`, verify with grep.
 Before finishing, run `emb1c check` (the project's configured checks, such as the test suite). Optional tracking: `emb1c plan create "<title>" --quick --file <paths>`, then `emb1c done 01 --summary "..."`.
-Save durable notes with `emb1c context add <topic> --summary "..." --covers <file>` and `emb1c rule add --scope "<glob>" "..."`.
+Save durable notes with `emb1c context add <topic> --summary "..." --covers <file>` and `emb1c rule add --scope "<glob>" "..."`. If a context is STALE, check it against the files and run `emb1c context refresh <topic>`.
 {END_MARKER}"""
 
 

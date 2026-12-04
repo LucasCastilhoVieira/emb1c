@@ -195,6 +195,34 @@ def context_show(
     render_context_doc(doc, stale, mode=mode)
 
 
+@context_app.command(
+    "refresh",
+    help="Recalculate hashes of a STALE context after confirming it still matches the files.",
+)
+def context_refresh(
+    topic: str = typer.Argument(..., help="Context topic slug."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        doc, changed = container.context.refresh(root, topic)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_message(
+        f"Context '{doc.topic}' refreshed.",
+        details={
+            "root": str(root),
+            "topic": doc.topic,
+            "acknowledged_changes": changed,
+            "hashed_files": list(doc.hashes.keys()),
+        },
+        mode=mode,
+    )
+
+
 @context_app.command("remove")
 def context_remove(
     topic: str = typer.Argument(..., help="Context topic slug to delete."),

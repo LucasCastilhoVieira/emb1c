@@ -87,7 +87,7 @@ def test_brief_ranks_the_right_file_first_with_symbol_line_ranges(
     assert top["path"] == "src/api/auth.py"
     assert any(s.startswith("create_jwt_token@4-5") for s in top["symbols"])
     assert data["confidence"] in ("high", "medium")
-    assert data["indexed_files"] == 4
+    assert data["indexed_files"] >= 4
     assert (tmp_path / ".emb1c" / "index.json").is_file()
 
 

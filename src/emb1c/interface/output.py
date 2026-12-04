@@ -410,16 +410,18 @@ def render_pack(result: PackResult, mode: OutputMode) -> None:
 
     if mode == "plain":
         print(
-            f"# pack_tokens={result.pack_tokens} raw_tokens={result.raw_tokens} "
-            f"saved={result.saved_pct}% max_tokens={result.max_tokens}"
+            f"# pack_tokens={result.pack_tokens} overhead_tokens={result.overhead_tokens} "
+            f"raw_tokens={result.raw_tokens} saved={result.saved_pct}% estimated=true "
+            f"max_tokens={result.max_tokens}"
         )
         print(result.content)
         return
 
     console = Console()
     meta = (
-        f"[bold green]Pack generated:[/] {result.pack_tokens} tokens "
-        f"(raw ~{result.raw_tokens} | saved [bold]{result.saved_pct}%[/] | budget {result.max_tokens})\n"
+        f"[bold green]Pack generated:[/] ~{result.pack_tokens} tokens "
+        f"(+~{result.overhead_tokens} AGENTS.md | raw ~{result.raw_tokens} | "
+        f"saved ~[bold]{result.saved_pct}%[/] estimated | budget {result.max_tokens})\n"
         f"[dim]Contexts:[/] {', '.join(result.included_contexts) or '-'}  "
         f"[dim]Rules:[/] {', '.join(result.matched_rules) or '-'}  "
         f"[dim]Skeletons:[/] {', '.join(result.skeleton_files) or '-'}"

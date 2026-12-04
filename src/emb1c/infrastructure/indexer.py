@@ -1,18 +1,46 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 from bisect import bisect_left
 from pathlib import Path
 
 from emb1c.domain.entities import ProjectConfig
-from emb1c.domain.search import FileIndex, IndexedFile, Symbol, symbol_token_list
+from emb1c.domain.search import (
+    DOC_NAMES,
+    DOC_SUFFIXES,
+    FileIndex,
+    IndexedFile,
+    Symbol,
+    symbol_token_list,
+)
 from emb1c.infrastructure.code_scanner import _EXT_STACK
 
 MAX_FILE_BYTES = 1_000_000
 MAX_SUMMARY_CHARS = 300
-_INDEXABLE = frozenset(_EXT_STACK)
+_INDEXABLE = frozenset(_EXT_STACK) | DOC_SUFFIXES
+MAX_DOC_JSON_BYTES = 200_000
+MAX_DOC_SUMMARY_CHARS = 400
+_SKIPPED_NAMES = frozenset(
+    {
+        "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "composer.lock", "pipfile.lock",
+        "poetry.lock", "uv.lock", "cargo.lock", "npm-shrinkwrap.json",
+    }
+)
+_MD_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+_RST_UNDERLINE = re.compile(r"^([=\-~^\"`#*+])\1{2,}\s*$")
+_YAML_KEY = re.compile(r"^( {0,2})([A-Za-z_][\w.\-]*)\s*:")
+_TOML_SECTION = re.compile(r"^\s*\[+\s*([\w.\-\" ]+?)\s*\]+")
+_TOML_KEY = re.compile(r"^([A-Za-z_][\w.\-]*)\s*=")
+_SQL_OBJECT = re.compile(
+    r"create\s+(?:or\s+replace\s+)?(?:unique\s+)?(?:table|view|function|procedure|index|trigger)"
+    r"\s+(?:if\s+not\s+exists\s+)?([\w.\"]+)",
+    re.IGNORECASE,
+)
+_DOCKER_LINE = re.compile(r"^\s*(?:FROM|ARG|ENV)\s+(\S+)", re.IGNORECASE)
+_MAKE_TARGET = re.compile(r"^([A-Za-z0-9_][\w.\-]*)\s*:(?!=)")
 
 def _first_line(doc: str | None) -> str:
     if not doc:
@@ -272,7 +300,58 @@ def _generic_symbols(source: str, suffix: str) -> tuple[str, list[Symbol]]:
     return "", _qualify(symbols)
 
 
-def extract_index_entry(source: str, suffix: str) -> tuple[str, list[Symbol]]:
+def _joined(items: list[str]) -> str:
+    return " ".join(dict.fromkeys(items))[:MAX_DOC_SUMMARY_CHARS]
+
+
+def _json_keys(source: str) -> list[str]:
+    if len(source) > MAX_DOC_JSON_BYTES:
+        return []
+    try:
+        data = json.loads(source)
+    except ValueError:
+        return []
+    keys: list[str] = []
+    if isinstance(data, dict):
+        for key, value in data.items():
+            keys.append(str(key))
+            if isinstance(value, dict) and len(value) <= 30:
+                keys.extend(str(k) for k in value)
+    return keys
+
+
+def doc_summary(source: str, suffix: str, name: str) -> str:
+    lines = source.splitlines()
+    items: list[str] = []
+    lowered = name.lower()
+    if suffix in (".md", ".markdown"):
+        items = [m.group(1) for line in lines if (m := _MD_HEADING.match(line))]
+    elif suffix == ".rst":
+        for index in range(1, len(lines)):
+            if lines[index - 1].strip() and _RST_UNDERLINE.match(lines[index]):
+                items.append(lines[index - 1].strip())
+    elif suffix in (".yaml", ".yml"):
+        items = [m.group(2) for line in lines if (m := _YAML_KEY.match(line))]
+    elif suffix in (".toml", ".ini", ".cfg"):
+        for line in lines:
+            if m := _TOML_SECTION.match(line):
+                items.append(m.group(1))
+            elif m := _TOML_KEY.match(line):
+                items.append(m.group(1))
+    elif suffix == ".json":
+        items = _json_keys(source)
+    elif suffix == ".sql":
+        items = [m.group(1).strip('"') for m in _SQL_OBJECT.finditer(source)]
+    elif lowered == "dockerfile":
+        items = [m.group(1) for line in lines if (m := _DOCKER_LINE.match(line))]
+    elif lowered == "makefile":
+        items = [m.group(1) for line in lines if (m := _MAKE_TARGET.match(line))]
+    return _joined(items)
+
+
+def extract_index_entry(source: str, suffix: str, name: str = "") -> tuple[str, list[Symbol]]:
+    if suffix in DOC_SUFFIXES or name.lower() in DOC_NAMES:
+        return doc_summary(source, suffix, name), []
     if suffix == ".py":
         return _python_symbols(source)
     return _generic_symbols(source, suffix)
@@ -296,7 +375,10 @@ class LocalSourceIndexer:
                 if fname in ignore_set:
                     continue
                 suffix = Path(fname).suffix.lower()
-                if suffix not in _INDEXABLE:
+                lowered_name = fname.lower()
+                if lowered_name in _SKIPPED_NAMES or lowered_name.endswith((".min.js", ".min.css")):
+                    continue
+                if suffix not in _INDEXABLE and lowered_name not in DOC_NAMES:
                     continue
                 rel = fname if rel_dir == "." else f"{rel_dir}/{fname}"
                 try:
@@ -313,7 +395,7 @@ class LocalSourceIndexer:
                     source = Path(dirpath, fname).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
-                summary, symbols = extract_index_entry(source, suffix)
+                summary, symbols = extract_index_entry(source, suffix, fname)
                 fresh[rel] = IndexedFile(
                     path=rel,
                     size=stat.st_size,

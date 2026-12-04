@@ -127,14 +127,22 @@ class PackService:
 
         final_content = "\n\n".join(assembled)
         pack_tokens = estimate_tokens(final_content)
-        baseline = max(raw_tokens, pack_tokens)
-        saved_pct = round((1 - (pack_tokens / baseline)) * 100, 1) if baseline > 0 else 0.0
+        agents_path = root / "AGENTS.md"
+        overhead_tokens = (
+            estimate_tokens(self._workspace.read_text_file(agents_path))
+            if self._workspace.file_exists(agents_path)
+            else 0
+        )
+        spent = pack_tokens + overhead_tokens
+        baseline = max(raw_tokens, spent)
+        saved_pct = round((1 - (spent / baseline)) * 100, 1) if baseline > 0 else 0.0
 
         return PackResult(
             plan=plan.slug,
             task_id=task.id,
             content=final_content,
             pack_tokens=pack_tokens,
+            overhead_tokens=overhead_tokens,
             raw_tokens=raw_tokens,
             saved_pct=saved_pct,
             max_tokens=budget,
