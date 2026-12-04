@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
+import sys
 from pathlib import Path
 
 from emb1c.infrastructure.fs_store import EMB1C_DIR
@@ -40,14 +43,25 @@ class SubprocessGitInspector:
 
 
 class ShellCommandRunner:
-    def run(self, command: str, cwd: Path) -> tuple[int, str]:
-        proc = subprocess.run(
+    def run(self, command: str, cwd: Path, timeout: float | None = None) -> tuple[int, str]:
+        posix = sys.platform != "win32"
+        proc = subprocess.Popen(
             command,
             shell=True,
             cwd=cwd,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            check=False,
+            start_new_session=posix,
         )
-        output = (proc.stderr or proc.stdout or "").strip()
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if posix:
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+            proc.communicate()
+            return 124, f"timed out after {timeout:g}s"
+        output = (stderr or stdout or "").strip()
         return proc.returncode, output

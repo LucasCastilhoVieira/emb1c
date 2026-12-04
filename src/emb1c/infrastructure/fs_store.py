@@ -1,7 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
+import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import IO
 
 import yaml
 
@@ -14,6 +21,7 @@ from emb1c.domain.entities import (
     TaskItem,
 )
 from emb1c.domain.errors import (
+    LockTimeoutError,
     ResourceNotFoundError,
     ValidationError,
     WorkspaceNotInitializedError,
@@ -28,6 +36,48 @@ RULES_FILE = "rules.yaml"
 INDEX_FILE = "INDEX.md"
 PLAN_FILE = "plan.json"
 HANDOFF_FILE = "handoff.md"
+LOCK_FILE = ".lock"
+LOCK_TIMEOUT_SECONDS = 10.0
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def _try_lock(handle: IO[bytes]) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock(handle: IO[bytes]) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def find_project_root(start: Path | None = None) -> Path:
@@ -71,6 +121,23 @@ class FileSystemStore:
 
     def file_exists(self, path: Path) -> bool:
         return path.is_file()
+
+    @contextmanager
+    def locked(self, root: Path) -> Iterator[None]:
+        self._ensure_initialized(root)
+        with open(self._emb1c_dir(root) / LOCK_FILE, "a+b") as handle:
+            deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+            while not _try_lock(handle):
+                if time.monotonic() >= deadline:
+                    raise LockTimeoutError(
+                        f"Could not acquire '{EMB1C_DIR}/{LOCK_FILE}' within "
+                        f"{LOCK_TIMEOUT_SECONDS:.0f}s. Another emb1c process may be stuck."
+                    )
+                time.sleep(0.05)
+            try:
+                yield
+            finally:
+                _unlock(handle)
 
     def init_workspace(self, root: Path) -> list[Path]:
         created: list[Path] = []
@@ -133,7 +200,7 @@ class FileSystemStore:
         context_dir = self._context_dir(root)
         context_dir.mkdir(parents=True, exist_ok=True)
         target = context_dir / f"{doc.topic}.md"
-        target.write_text(self._serialize_context(doc), encoding="utf-8")
+        atomic_write_text(target, self._serialize_context(doc))
         self._rebuild_context_index(root)
         return target
 
@@ -156,6 +223,15 @@ class FileSystemStore:
                 continue
             docs.append(self._parse_context(path))
         return docs
+
+    def delete_context(self, root: Path, topic: str) -> None:
+        self._ensure_initialized(root)
+        slug = validate_topic(topic)
+        target = self._context_dir(root) / f"{slug}.md"
+        if not target.is_file():
+            raise ResourceNotFoundError(f"Context '{slug}' not found at '{target}'.")
+        target.unlink()
+        self._rebuild_context_index(root)
 
     def _serialize_context(self, doc: ContextDoc) -> str:
         frontmatter = {
@@ -211,7 +287,7 @@ class FileSystemStore:
                 covers = f" (covers: {', '.join(doc.covers)})" if doc.covers else ""
                 lines.append(f"- `{doc.topic}`: {doc.summary}{covers}")
 
-        index_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        atomic_write_text(index_path, "\n".join(lines) + "\n")
         return index_path
 
     def save_plan(self, root: Path, plan: Plan) -> Path:
@@ -220,23 +296,20 @@ class FileSystemStore:
         plan_dir.mkdir(parents=True, exist_ok=True)
 
         plan_json = plan_dir / PLAN_FILE
-        plan_json.write_text(
-            json.dumps(plan.model_dump(), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+        atomic_write_text(
+            plan_json, json.dumps(plan.model_dump(), ensure_ascii=False, indent=2) + "\n"
         )
 
         if plan.mode == "quick" and plan.tasks:
-            (plan_dir / "TASK.md").write_text(
-                self._render_task_markdown(plan.tasks[0]), encoding="utf-8"
+            atomic_write_text(
+                plan_dir / "TASK.md", self._render_task_markdown(plan.tasks[0])
             )
         else:
             tasks_dir = plan_dir / "tasks"
             tasks_dir.mkdir(parents=True, exist_ok=True)
             for task in plan.tasks:
                 filename = f"{task.id}-{slugify(task.title)}.md"
-                (tasks_dir / filename).write_text(
-                    self._render_task_markdown(task), encoding="utf-8"
-                )
+                atomic_write_text(tasks_dir / filename, self._render_task_markdown(task))
 
         self._write_handoff(root, plan)
         return plan_json
@@ -328,7 +401,7 @@ class FileSystemStore:
                 lines.append(f"- `{t.id}` [{t.role}] {t.title}{deps}")
             lines.append("")
 
-        handoff_path.write_text("\n".join(lines), encoding="utf-8")
+        atomic_write_text(handoff_path, "\n".join(lines))
         return handoff_path
 
     def load_rules(self, root: Path) -> list[ScopedRule]:
@@ -344,8 +417,7 @@ class FileSystemStore:
         self._ensure_initialized(root)
         rules_path = self._emb1c_dir(root) / RULES_FILE
         payload = {"rules": [r.model_dump() for r in rules]}
-        rules_path.write_text(
-            yaml.safe_dump(payload, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
+        atomic_write_text(
+            rules_path, yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
         )
         return rules_path

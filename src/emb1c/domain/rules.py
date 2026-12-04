@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
 
 from emb1c.domain.entities import (
@@ -10,6 +10,7 @@ from emb1c.domain.entities import (
     ContextDoc,
     Plan,
     ScopedRule,
+    StaleClaim,
     TaskItem,
     TaskRole,
 )
@@ -133,6 +134,76 @@ def append_task(
     return task
 
 
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def find_stale_claims(
+    plan: Plan, ttl_minutes: int, now: datetime | None = None
+) -> list[StaleClaim]:
+    current = now or datetime.now(timezone.utc)
+    stale: list[StaleClaim] = []
+    for task in plan.tasks:
+        if task.status != "doing" or not task.claimed_at:
+            continue
+        try:
+            claimed = datetime.fromisoformat(task.claimed_at)
+        except ValueError:
+            continue
+        if claimed.tzinfo is None:
+            claimed = claimed.replace(tzinfo=timezone.utc)
+        age = int((current - claimed).total_seconds() // 60)
+        if age >= ttl_minutes:
+            stale.append(
+                StaleClaim(
+                    task_id=task.id,
+                    owner=task.owner,
+                    claimed_at=task.claimed_at,
+                    age_minutes=age,
+                )
+            )
+    return stale
+
+
+def next_rule_id(rules: list[ScopedRule]) -> str:
+    numbers = [int(r.id[1:]) for r in rules if r.id[1:].isdigit()]
+    return f"R{(max(numbers) + 1 if numbers else 1):02d}"
+
+
+def normalize_rule_id(raw: str) -> str:
+    cleaned = raw.strip().upper()
+    if cleaned.isdigit():
+        return f"R{int(cleaned):02d}"
+    return cleaned
+
+
+def scope_covers(scope: str, path: str) -> bool:
+    scope = scope.replace("\\", "/").strip()
+    path = path.replace("\\", "/").strip()
+    if not scope:
+        return False
+    if scope == path:
+        return True
+    if any(ch in scope for ch in "*?["):
+        return fnmatch.fnmatch(path, scope)
+    return path.startswith(scope.rstrip("/") + "/")
+
+
+def path_in_scope(path: str, scopes: list[str]) -> bool:
+    return any(scope_covers(scope, path) for scope in scopes)
+
+
+def scopes_overlap(a: list[str], b: list[str]) -> list[str]:
+    return sorted(
+        {
+            x
+            for x in a
+            for y in b
+            if scope_covers(x, y) or scope_covers(y, x)
+        }
+    )
+
+
 def _locked_files(plan: Plan, exclude_task_id: str | None = None) -> set[str]:
     return {
         f
@@ -151,7 +222,7 @@ def find_next_available_task(plan: Plan) -> tuple[TaskItem | None, str | None]:
         return None, "All tasks in this plan are already completed."
 
     done_ids = {t.id for t in plan.tasks if t.status == "done"}
-    locked = _locked_files(plan)
+    locked = sorted(_locked_files(plan))
 
     blocked_deps: list[str] = []
     blocked_files: list[str] = []
@@ -161,7 +232,7 @@ def find_next_available_task(plan: Plan) -> tuple[TaskItem | None, str | None]:
         if unmet:
             blocked_deps.append(f"{task.id}(waiting on {','.join(unmet)})")
             continue
-        conflicts = sorted(set(task.files) & locked)
+        conflicts = scopes_overlap(task.files, locked)
         if conflicts:
             blocked_files.append(f"{task.id}(conflict on {','.join(conflicts)})")
             continue
@@ -189,7 +260,9 @@ def claim_task_entity(plan: Plan, task_id: str, agent: str) -> TaskItem:
             f"Task '{task.id}' is still waiting on: {', '.join(unmet)}."
         )
 
-    conflicts = sorted(set(task.files) & _locked_files(plan, exclude_task_id=task.id))
+    conflicts = scopes_overlap(
+        task.files, sorted(_locked_files(plan, exclude_task_id=task.id))
+    )
     if conflicts:
         raise TaskConflictError(
             f"Task '{task.id}' conflicts with in-progress file(s): {', '.join(conflicts)}."
@@ -197,6 +270,26 @@ def claim_task_entity(plan: Plan, task_id: str, agent: str) -> TaskItem:
 
     task.status = "doing"
     task.owner = agent.strip()
+    task.claimed_at = utc_now_iso()
+    return task
+
+
+def release_task_entity(
+    plan: Plan, task_id: str, agent: str | None = None, force: bool = False
+) -> TaskItem:
+    task = get_task(plan, task_id)
+    if task.status == "done":
+        raise TaskConflictError(f"Task '{task.id}' is already completed.")
+    if task.status != "doing":
+        raise TaskConflictError(f"Task '{task.id}' is not claimed (status: {task.status}).")
+    if not force and task.owner and (agent is None or agent.strip() != task.owner):
+        raise TaskConflictError(
+            f"Task '{task.id}' is owned by '{task.owner}'. "
+            "Pass the owner with --agent or use --force."
+        )
+    task.status = "todo"
+    task.owner = None
+    task.claimed_at = None
     return task
 
 

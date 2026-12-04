@@ -21,6 +21,10 @@ class TaskConflictError(Emb1cError):
     pass
 
 
+class LockTimeoutError(Emb1cError):
+    pass
+
+
 class QualityGateError(Emb1cError):
     def __init__(
         self,

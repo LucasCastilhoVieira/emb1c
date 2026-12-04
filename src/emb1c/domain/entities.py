@@ -23,6 +23,8 @@ ROLE_GUIDELINES: dict[TaskRole, str] = {
 class ProjectConfig(BaseModel):
     version: int = 1
     checks: list[str] = Field(default_factory=list)
+    check_timeout: int = Field(default=300, gt=0)
+    claim_ttl_minutes: int = Field(default=120, gt=0)
     default_max_tokens: int = 2000
     ignore: list[str] = Field(
         default_factory=lambda: [
@@ -71,6 +73,7 @@ class TaskItem(BaseModel):
     files: list[str] = Field(default_factory=list)
     criteria: list[str] = Field(default_factory=list)
     owner: str | None = None
+    claimed_at: str | None = None
     summary: str = ""
     completed_at: str | None = None
 
@@ -81,6 +84,13 @@ class Plan(BaseModel):
     mode: PlanMode = "full"
     created_at: str = Field(default_factory=lambda: date.today().isoformat())
     tasks: list[TaskItem] = Field(default_factory=list)
+
+
+class StaleClaim(BaseModel):
+    task_id: str
+    owner: str | None = None
+    claimed_at: str
+    age_minutes: int
 
 
 class GateResult(BaseModel):

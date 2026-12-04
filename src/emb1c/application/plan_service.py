@@ -6,6 +6,7 @@ from pathlib import Path
 from emb1c.application.context_service import ContextService
 from emb1c.domain.entities import (
     ContextSummary,
+    StaleClaim,
     GateResult,
     Plan,
     ProjectConfig,
@@ -18,7 +19,10 @@ from emb1c.domain.rules import (
     claim_task_entity,
     complete_task_entity,
     find_next_available_task,
+    find_stale_claims,
     get_task,
+    path_in_scope,
+    release_task_entity,
     slugify,
     validate_role,
 )
@@ -70,7 +74,8 @@ class PlanService:
             mode="quick" if quick else "full",
             tasks=tasks,
         )
-        saved_path = self._plans.save_plan(root, plan)
+        with self._plans.locked(root):
+            saved_path = self._plans.save_plan(root, plan)
         return plan, saved_path
 
     def add_task(
@@ -84,19 +89,20 @@ class PlanService:
         criteria: list[str] | None = None,
     ) -> tuple[Plan, TaskItem]:
         valid_role = validate_role(role)
-        plan = self._plans.load_plan(root, plan_slug)
         normalized_files = [self._workspace.normalize_rel_path(root, f) for f in (files or [])]
         normalized_deps = [d.zfill(2) if d.isdigit() else d for d in (depends or [])]
 
-        task = append_task(
-            plan,
-            title=title,
-            role=valid_role,
-            depends_on=normalized_deps,
-            files=normalized_files,
-            criteria=list(criteria or []),
-        )
-        self._plans.save_plan(root, plan)
+        with self._plans.locked(root):
+            plan = self._plans.load_plan(root, plan_slug)
+            task = append_task(
+                plan,
+                title=title,
+                role=valid_role,
+                depends_on=normalized_deps,
+                files=normalized_files,
+                criteria=list(criteria or []),
+            )
+            self._plans.save_plan(root, plan)
         return plan, task
 
     def next_task(
@@ -105,16 +111,33 @@ class PlanService:
         plan_slug: str | None = None,
         claim_agent: str | None = None,
     ) -> tuple[Plan, TaskItem | None, str | None]:
-        plan = self._plans.load_plan(root, plan_slug)
-        task, reason = find_next_available_task(plan)
-        if task is None:
-            return plan, None, reason
+        if not claim_agent:
+            plan = self._plans.load_plan(root, plan_slug)
+            task, reason = find_next_available_task(plan)
+            return plan, task, (reason if task is None else None)
 
-        if claim_agent:
+        with self._plans.locked(root):
+            plan = self._plans.load_plan(root, plan_slug)
+            task, reason = find_next_available_task(plan)
+            if task is None:
+                return plan, None, reason
             task = claim_task_entity(plan, task.id, claim_agent)
             self._plans.save_plan(root, plan)
-
         return plan, task, None
+
+    def release_task(
+        self,
+        root: Path,
+        task_id: str,
+        plan_slug: str | None = None,
+        agent: str | None = None,
+        force: bool = False,
+    ) -> tuple[Plan, TaskItem]:
+        with self._plans.locked(root):
+            plan = self._plans.load_plan(root, plan_slug)
+            task = release_task_entity(plan, task_id, agent=agent, force=force)
+            self._plans.save_plan(root, plan)
+        return plan, task
 
     def _evaluate_gates(
         self,
@@ -130,7 +153,7 @@ class PlanService:
 
         if not skip_checks and config.checks:
             for cmd in config.checks:
-                code, output = self._runner.run(cmd, cwd=root)
+                code, output = self._runner.run(cmd, cwd=root, timeout=config.check_timeout)
                 if code != 0:
                     failed_checks.append(cmd)
                     lines = output.splitlines()
@@ -140,8 +163,7 @@ class PlanService:
         if not allow_extra_files and task.files:
             changed = self._git.changed_files(root)
             if changed is not None:
-                allowed = set(task.files)
-                out_of_scope = [f for f in changed if f not in allowed]
+                out_of_scope = [f for f in changed if not path_in_scope(f, task.files)]
                 if out_of_scope:
                     messages.append(
                         "Files modified outside task scope: " + ", ".join(out_of_scope)
@@ -182,17 +204,23 @@ class PlanService:
                 reasons=gate.messages,
             )
 
-        complete_task_entity(plan, task.id, summary)
-        self._plans.save_plan(root, plan)
+        with self._plans.locked(root):
+            plan = self._plans.load_plan(root, plan_slug)
+            task = complete_task_entity(plan, task.id, summary)
+            self._plans.save_plan(root, plan)
         nxt, _ = find_next_available_task(plan)
         return plan, task, nxt
 
     def get_status(
         self, root: Path, plan_slug: str | None = None
-    ) -> tuple[Plan | None, list[ContextSummary]]:
+    ) -> tuple[Plan | None, list[ContextSummary], list[StaleClaim]]:
         contexts = self._contexts.list_with_status(root)
         try:
             plan = self._plans.load_plan(root, plan_slug)
         except ResourceNotFoundError:
-            plan = None
-        return plan, contexts
+            return None, contexts, []
+        config = self._workspace.load_config(root)
+        return plan, contexts, find_stale_claims(plan, config.claim_ttl_minutes)
+
+    def list_plans(self, root: Path) -> list[Plan]:
+        return self._plans.list_plans(root)

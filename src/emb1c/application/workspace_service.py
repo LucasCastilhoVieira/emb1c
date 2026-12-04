@@ -4,12 +4,22 @@ from pathlib import Path
 
 from emb1c.domain.entities import ScanReport, ScopedRule
 from emb1c.domain.errors import ResourceNotFoundError
+from emb1c.domain.rules import next_rule_id, normalize_rule_id
 from emb1c.domain.ports import (
     AgentSyncWriter,
     CodeScanner,
     RuleStore,
     WorkspaceStore,
 )
+
+
+GITIGNORE_ENTRIES = [
+    ".emb1c/",
+    ".emb1c/config.yaml",
+    ".emb1c/rules.yaml",
+    ".emb1c/general-context/INDEX.md",
+    "AGENTS.md",
+]
 
 
 class WorkspaceService:
@@ -35,7 +45,7 @@ class WorkspaceService:
             agents_path, action = self._sync_writer.sync(root)
             details["agents_md"] = f"{agents_path.name} ({action})"
         ignore_path, ignore_action = self._workspace.ensure_gitignore(
-            root, [".emb1c/", "AGENTS.md"]
+            root, GITIGNORE_ENTRIES
         )
         details["gitignore"] = f"{ignore_path.name} ({ignore_action})"
         return details
@@ -55,15 +65,26 @@ class WorkspaceService:
         return rel, self._scanner.extract_skeleton(target)
 
     def add_rule(self, root: Path, scope: str, text: str) -> ScopedRule:
-        rules = self._rules.load_rules(root)
-        rule = ScopedRule(
-            id=f"R{len(rules) + 1:02d}",
-            scope=scope.strip().replace("\\", "/"),
-            text=text.strip(),
-        )
-        rules.append(rule)
-        self._rules.save_rules(root, rules)
+        with self._workspace.locked(root):
+            rules = self._rules.load_rules(root)
+            rule = ScopedRule(
+                id=next_rule_id(rules),
+                scope=scope.strip().replace("\\", "/"),
+                text=text.strip(),
+            )
+            rules.append(rule)
+            self._rules.save_rules(root, rules)
         return rule
+
+    def remove_rule(self, root: Path, rule_id: str) -> ScopedRule:
+        target_id = normalize_rule_id(rule_id)
+        with self._workspace.locked(root):
+            rules = self._rules.load_rules(root)
+            removed = next((r for r in rules if r.id.upper() == target_id), None)
+            if removed is None:
+                raise ResourceNotFoundError(f"Rule '{rule_id}' not found.")
+            self._rules.save_rules(root, [r for r in rules if r is not removed])
+        return removed
 
     def list_rules(self, root: Path) -> list[ScopedRule]:
         return self._rules.load_rules(root)

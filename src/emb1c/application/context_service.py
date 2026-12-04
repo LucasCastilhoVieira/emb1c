@@ -88,8 +88,15 @@ class ContextService:
             updated_at=date.today().isoformat(),
             body=final_body,
         )
-        saved_path = self._contexts.save_context(root, doc)
+        with self._workspace.locked(root):
+            saved_path = self._contexts.save_context(root, doc)
         return doc, saved_path, missing
+
+    def remove(self, root: Path, topic: str) -> str:
+        slug = validate_topic(topic)
+        with self._workspace.locked(root):
+            self._contexts.delete_context(root, slug)
+        return slug
 
     def show(self, root: Path, topic: str) -> tuple[ContextDoc, StaleStatus]:
         doc = self._contexts.load_context(root, topic)

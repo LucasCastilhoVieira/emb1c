@@ -15,6 +15,7 @@ from emb1c.interface.output import (
     render_context_list,
     render_message,
     render_pack,
+    render_plans_list,
     render_rules_list,
     render_scan,
     render_skeleton,
@@ -109,7 +110,7 @@ def sync(
     agents_path, action = container.workspace.sync(root)
     render_message(
         f"AGENTS.md synced ({action}).",
-        details={"path": str(agents_path), "action": action},
+        details={"root": str(root), "path": str(agents_path), "action": action},
         mode=mode,
     )
 
@@ -158,6 +159,7 @@ def context_add(
         _fail(exc, mode)
 
     details: dict[str, object] = {
+        "root": str(root),
         "topic": doc.topic,
         "path": saved_path.relative_to(root).as_posix(),
         "hashed_files": list(doc.hashes.keys()),
@@ -180,6 +182,36 @@ def context_show(
     except Emb1cError as exc:
         _fail(exc, mode)
     render_context_doc(doc, stale, mode=mode)
+
+
+@context_app.command("remove")
+def context_remove(
+    topic: str = typer.Argument(..., help="Context topic slug to delete."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        slug = container.context.remove(root, topic)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_message(f"Context '{slug}' removed.", details={"root": str(root), "topic": slug}, mode=mode)
+
+
+@plan_app.command("list")
+def plan_list(
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    try:
+        plans = container.plan.list_plans(find_project_root())
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_plans_list(plans, mode=mode)
 
 
 @plan_app.command("create")
@@ -216,6 +248,7 @@ def plan_create(
     render_message(
         f"Plan '{plan.slug}' created ({plan.mode}).",
         details={
+            "root": str(root),
             "slug": plan.slug,
             "mode": plan.mode,
             "path": saved.relative_to(root).as_posix(),
@@ -238,9 +271,10 @@ def plan_add_task(
 ) -> None:
     mode = resolve_output_mode(plain=plain, as_json=as_json)
     container = build_container()
+    root = find_project_root()
     try:
         plan, task = container.plan.add_task(
-            root=find_project_root(),
+            root=root,
             title=title,
             plan_slug=plan_slug,
             role=role,
@@ -254,6 +288,7 @@ def plan_add_task(
     render_message(
         f"Task '{task.id}' added to plan '{plan.slug}'.",
         details={
+            "root": str(root),
             "plan": plan.slug,
             "task": task.id,
             "role": task.role,
@@ -273,18 +308,49 @@ def plan_next(
 ) -> None:
     mode = resolve_output_mode(plain=plain, as_json=as_json)
     container = build_container()
+    root = find_project_root()
     try:
         plan, task, reason = container.plan.next_task(
-            root=find_project_root(), plan_slug=plan_slug, claim_agent=claim
+            root=root, plan_slug=plan_slug, claim_agent=claim
         )
     except Emb1cError as exc:
         _fail(exc, mode)
 
     if task is None:
-        render_message(reason or "No available task.", details={"plan": plan.slug}, mode=mode, ok=False)
+        render_message(reason or "No available task.", details={"root": str(root), "plan": plan.slug}, mode=mode, ok=False)
         raise typer.Exit(code=1)
 
-    render_task_brief(plan, task, mode=mode)
+    render_task_brief(plan, task, mode=mode, root=root)
+
+
+@plan_app.command("release")
+def plan_release(
+    task_id: str = typer.Argument(..., help="Task ID to release back to 'todo' (e.g. 01)."),
+    plan_slug: Optional[str] = typer.Option(None, "--plan", "-p", help="Plan slug (default: active)."),
+    agent: Optional[str] = typer.Option(None, "--agent", help="Current owner of the task."),
+    force: bool = typer.Option(False, "--force", help="Release even if owned by another agent."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        plan, task = container.plan.release_task(
+            root=root,
+            task_id=task_id,
+            plan_slug=plan_slug,
+            agent=agent,
+            force=force,
+        )
+    except Emb1cError as exc:
+        _fail(exc, mode)
+
+    render_message(
+        f"Task '{task.id}' released.",
+        details={"root": str(root), "plan": plan.slug, "task": task.id, "status": task.status},
+        mode=mode,
+    )
 
 
 @app.command(help="Run quality gates, mark task done, and update handoff.md.")
@@ -301,9 +367,10 @@ def done(
 ) -> None:
     mode = resolve_output_mode(plain=plain, as_json=as_json)
     container = build_container()
+    root = find_project_root()
     try:
         plan, task, nxt = container.plan.complete_task(
-            root=find_project_root(),
+            root=root,
             task_id=task_id,
             summary=summary,
             plan_slug=plan_slug,
@@ -316,6 +383,7 @@ def done(
     render_message(
         f"Task '{task.id}' completed.",
         details={
+            "root": str(root),
             "plan": plan.slug,
             "task": task.id,
             "next_task": nxt.id if nxt else "NONE",
@@ -333,11 +401,12 @@ def status(
 ) -> None:
     mode = resolve_output_mode(plain=plain, as_json=as_json)
     container = build_container()
+    root = find_project_root()
     try:
-        plan, contexts = container.plan.get_status(find_project_root(), plan_slug=plan_slug)
+        plan, contexts, stale_claims = container.plan.get_status(root, plan_slug=plan_slug)
     except Emb1cError as exc:
         _fail(exc, mode)
-    render_status(plan, contexts, mode=mode)
+    render_status(plan, contexts, mode=mode, stale_claims=stale_claims, root=root)
 
 
 @app.command(help="Scan repository locally (0 tokens) or extract a code skeleton.")
@@ -374,14 +443,35 @@ def rule_add(
 ) -> None:
     mode = resolve_output_mode(plain=plain, as_json=as_json)
     container = build_container()
+    root = find_project_root()
     try:
-        rule = container.workspace.add_rule(find_project_root(), scope=scope, text=text)
+        rule = container.workspace.add_rule(root, scope=scope, text=text)
     except Emb1cError as exc:
         _fail(exc, mode)
 
     render_message(
         f"Rule '{rule.id}' saved.",
-        details={"id": rule.id, "scope": rule.scope, "text": rule.text},
+        details={"root": str(root), "id": rule.id, "scope": rule.scope, "text": rule.text},
+        mode=mode,
+    )
+
+
+@rule_app.command("remove")
+def rule_remove(
+    rule_id: str = typer.Argument(..., help="Rule ID to delete (e.g. R01 or 1)."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        rule = container.workspace.remove_rule(root, rule_id)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_message(
+        f"Rule '{rule.id}' removed.",
+        details={"root": str(root), "id": rule.id, "scope": rule.scope, "text": rule.text},
         mode=mode,
     )
 

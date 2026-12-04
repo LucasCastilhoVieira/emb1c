@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 from typing import Any, Literal
 
 from rich.console import Console
@@ -16,6 +17,7 @@ from emb1c.domain.entities import (
     Plan,
     ScanReport,
     ScopedRule,
+    StaleClaim,
     StaleStatus,
     TaskItem,
 )
@@ -156,17 +158,23 @@ def render_context_doc(doc: ContextDoc, stale: StaleStatus, mode: OutputMode) ->
         console.print(doc.body)
 
 
-def render_task_brief(plan: Plan, task: TaskItem, mode: OutputMode) -> None:
+def render_task_brief(
+    plan: Plan, task: TaskItem, mode: OutputMode, root: Path | None = None
+) -> None:
     guideline = ROLE_GUIDELINES[task.role]
 
     if mode == "json":
         payload = task.model_dump()
         payload["plan"] = plan.slug
         payload["role_guideline"] = guideline
+        if root is not None:
+            payload["root"] = str(root)
         render_json(payload)
         return
 
     if mode == "plain":
+        if root is not None:
+            print(f"root={root}")
         print(f"plan={plan.slug}")
         print(f"task={task.id}")
         print(f"title={task.title}")
@@ -202,13 +210,18 @@ def render_status(
     plan: Plan | None,
     contexts: list[ContextSummary],
     mode: OutputMode,
+    stale_claims: list[StaleClaim] | None = None,
+    root: Path | None = None,
 ) -> None:
     stale_contexts = [c for c in contexts if c.status != "OK"]
+    claims = stale_claims or []
 
     if mode == "json":
         render_json(
             {
+                "root": str(root) if root else None,
                 "plan": plan.model_dump() if plan else None,
+                "stale_claims": [c.model_dump() for c in claims],
                 "contexts_total": len(contexts),
                 "stale_contexts": [c.model_dump() for c in stale_contexts],
             }
@@ -216,6 +229,8 @@ def render_status(
         return
 
     if mode == "plain":
+        if root is not None:
+            print(f"root={root}")
         if plan:
             done_count = sum(1 for t in plan.tasks if t.status == "done")
             print(f"plan={plan.slug}|mode={plan.mode}|progress={done_count}/{len(plan.tasks)}")
@@ -227,9 +242,16 @@ def render_status(
         print(f"contexts={len(contexts)}|stale={len(stale_contexts)}")
         for c in stale_contexts:
             print(f"stale_context={c.topic}|{c.status}")
+        for claim in claims:
+            print(
+                f"stale_claim={claim.task_id}|owner={claim.owner or '-'}"
+                f"|claimed_at={claim.claimed_at}|age_minutes={claim.age_minutes}"
+            )
         return
 
     console = Console()
+    if root is not None:
+        console.print(f"[dim]Root:[/] {root}")
     if plan:
         done_count = sum(1 for t in plan.tasks if t.status == "done")
         table = Table(
@@ -256,6 +278,12 @@ def render_status(
     else:
         console.print('[yellow]No active plan.[/] Run [bold]emb1c plan create "..."[/].')
 
+    for claim in claims:
+        console.print(
+            f"[yellow]Stale claim:[/] task {claim.task_id} by {claim.owner or '-'} "
+            f"({claim.age_minutes} min). Use 'emb1c plan release {claim.task_id} --force'."
+        )
+
     if stale_contexts:
         console.print(
             f"[yellow]Warning: {len(stale_contexts)} stale context(s):[/] "
@@ -263,6 +291,45 @@ def render_status(
         )
     else:
         console.print(f"[green]Contexts OK:[/] {len(contexts)} registered.")
+
+
+def render_plans_list(plans: list[Plan], mode: OutputMode) -> None:
+    rows = [
+        {
+            "slug": p.slug,
+            "title": p.title,
+            "mode": p.mode,
+            "done": sum(1 for t in p.tasks if t.status == "done"),
+            "total": len(p.tasks),
+            "created_at": p.created_at,
+        }
+        for p in plans
+    ]
+    if mode == "json":
+        render_json(rows)
+        return
+
+    if mode == "plain":
+        if not rows:
+            print("EMPTY: no plans found")
+            return
+        for r in rows:
+            print(f"{r['slug']}|{r['mode']}|{r['done']}/{r['total']}|{r['title']}")
+        return
+
+    console = Console()
+    if not rows:
+        console.print('[yellow]No plans found.[/] Run [bold]emb1c plan create "..."[/].')
+        return
+
+    table = Table(title="emb1c — Plans", show_lines=False)
+    table.add_column("Slug", style="cyan", no_wrap=True)
+    table.add_column("Mode", style="magenta", no_wrap=True)
+    table.add_column("Progress", no_wrap=True)
+    table.add_column("Title")
+    for r in rows:
+        table.add_row(str(r["slug"]), str(r["mode"]), f"{r['done']}/{r['total']}", str(r["title"]))
+    console.print(table)
 
 
 def render_rules_list(rules: list[ScopedRule], mode: OutputMode) -> None:

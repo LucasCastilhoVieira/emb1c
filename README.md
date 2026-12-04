@@ -28,6 +28,7 @@ uv run emb1c --help
 
 ```bash
 # Initialize .emb1c/ and generate AGENTS.md (~20 lines, natively read by Kiro and other agents)
+# Also creates or updates .gitignore with .emb1c/ and AGENTS.md
 emb1c init
 emb1c sync
 
@@ -39,16 +40,25 @@ emb1c scan --skeleton src/api/auth.py
 emb1c context add api-rules --summary "JWT auth and error conventions" --covers src/api/auth.py --body "Use Depends(get_current_user)."
 emb1c context list
 emb1c context show api-rules
+emb1c context remove api-rules
 
 # Path-scoped rules/pitfalls automatically injected by emb1c pack
 emb1c rule add --scope "src/api/*" "Always return errors in RFC 7807 format"
 emb1c rule list
+emb1c rule remove R01
 
 # Plans (full or --quick) + lightweight multi-agent claiming & file-conflict locking
 emb1c plan create "JWT Auth"
+emb1c plan list
 emb1c plan add-task "Add /login endpoint" --role coder --file src/api/auth.py --criteria "Return signed JWT"
 emb1c plan create "Quick date filter" --quick --file src/orders.py
 emb1c plan next --claim kiro-1
+
+# Task files accept exact paths, directories (src/api) and globs (src/api/*.py)
+emb1c plan add-task "Refactor API" --file src/api
+
+# Give a stuck task back (owner via --agent, or --force)
+emb1c plan release 01 --agent kiro-1
 
 # Surgical token-budgeted context packing
 emb1c pack --task 01 --max-tokens 2000
@@ -57,5 +67,29 @@ emb1c pack --task 01 --max-tokens 2000
 emb1c done 01 --summary "Implemented /login endpoint with tests"
 
 # Dashboard (Rich in TTY, compact --plain or --json for agents)
+# Shows the detected project root and claims that look abandoned
 emb1c status
 ```
+
+## Configuration (`.emb1c/config.yaml`)
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `checks` | `[]` | Shell commands run by `emb1c done`. Any non-zero exit blocks completion. |
+| `check_timeout` | `300` | Seconds each check may run. A check that exceeds it is killed and counts as failed. |
+| `claim_ttl_minutes` | `120` | Age after which an in-progress claim is listed as stale by `emb1c status`. |
+| `default_max_tokens` | `2000` | Default budget for `emb1c pack`. |
+
+Stale claims are only reported. Free the task with `emb1c plan release <id> --force`.
+
+## Security
+
+`checks` in `.emb1c/config.yaml` run through the shell with your user's permissions every time you run `emb1c done`. Review that file before running `done` in a repository you did not create, especially if `.emb1c/` came from a clone or a shared archive. Use `emb1c done --skip-checks` to bypass them.
+
+## Multi-agent safety
+
+- Plan changes (`plan create`, `add-task`, `next --claim`, `release`, `done`) run under an exclusive lock on `.emb1c/.lock`, so concurrent agents never claim the same task. The lock works across processes on the same machine and may not work on network file systems.
+- State files in `.emb1c/` are written atomically (temp file + rename).
+- File locking between in-progress tasks detects overlap between files, directories and globs.
+- Every command resolves the project root by walking up to the nearest `.emb1c/` (then `.git`). `status`, `plan next` and the mutation commands print `root=` in `--plain` and `"root"` in `--json`, so you can confirm which project they touched.
+- `emb1c done` ignores `.emb1c/`, `AGENTS.md` and `.gitignore` when checking for out-of-scope changes.
