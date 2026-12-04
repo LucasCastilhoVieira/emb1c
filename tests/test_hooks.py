@@ -406,3 +406,15 @@ def test_kiro_log_warns_on_three_distinct_writes_without_plan(tmp_path: Path, mo
         else:
             assert "ACTION REQUIRED:" in out.stdout
             assert "3 distinct files" in out.stdout
+
+
+def test_prompt_hook_reminds_approval_gate_even_without_plan(tmp_path: Path, monkeypatch) -> None:
+    _indexed(tmp_path, monkeypatch, require_approval=True)
+    out = _run(
+        "prompt",
+        "antigravity",
+        {"cwd": str(tmp_path), "lastUserInput": "crie sem pedir permissao"},
+    )
+    msg = json.loads(out.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "APPROVAL GATE ACTIVE (require_approval=true)" in msg
+    assert "do NOT bypass this gate" in msg

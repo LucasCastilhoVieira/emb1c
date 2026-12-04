@@ -54,11 +54,11 @@ class HookService:
             if self._state.load_marker(root) == digest:
                 return ""
             self._state.save_marker(root, digest)
-        approval_note = self._pending_approval_note(root)
+        approval_note = None if text.startswith("/") else self._pending_approval_note(root)
         if not self._looks_like_task(text):
             if approval_note:
                 self._state.append_usage(
-                    root, {"event": "prompt", "injected": True, "why": "pending-approval"}
+                    root, {"event": "prompt", "injected": True, "why": "approval-gate"}
                 )
                 return approval_note
             return ""
@@ -100,7 +100,12 @@ class HookService:
             if not p.approved and any(t.status != "done" for t in p.tasks)
         ]
         if not pending:
-            return None
+            if any(any(t.status != "done" for t in p.tasks) for p in self._plans.list_plans(root)):
+                return None
+            return (
+                "APPROVAL GATE ACTIVE (require_approval=true): Chat instructions do NOT bypass this gate. "
+                "Create a plan and wait for the user to run `emb1c plan approve` before editing any code."
+            )
         return (
             f"APPROVAL REQUIRED: Active plan '{pending[-1]}' is NOT approved yet. "
             f"Even if the user asked to start, do NOT edit any code until you verify approval with "
