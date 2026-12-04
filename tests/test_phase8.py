@@ -186,6 +186,48 @@ def test_pt_br_language_localizes_agents_and_templates(tmp_path: Path, monkeypat
     assert "concluídas" in handoff_md
 
 
+def test_brief_shows_require_approval_and_done_reminder(tmp_path: Path, monkeypatch) -> None:
+    _init(tmp_path, monkeypatch, require_approval=True, checks=['python -c "print(1)"'])
+    (tmp_path / "svc.py").write_text("def create_token():\n    return 1\n", encoding="utf-8")
+
+    res = runner.invoke(app, ["brief", "create token", "--json"])
+    assert res.exit_code == 0, res.output
+    content = json.loads(res.output)["content"]
+    assert "require_approval=true|plan_required_if_files>=3" in content
+    assert "emb1c done" in content
+
+
+def test_check_fails_when_three_git_files_changed_without_approved_plan(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=tmp_path, check=True)
+
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / name).write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "a.py", "b.py", "c.py"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / name).write_text("x = 2\n", encoding="utf-8")
+
+    blocked = runner.invoke(app, ["check", "--json"])
+    assert blocked.exit_code == 1
+    payload = json.loads(blocked.output)
+    assert "plan-gate" in payload["failed_checks"]
+
+    assert runner.invoke(app, ["plan", "create", "Refactor", "--quick", "--slug", "ref"]).exit_code == 0
+    assert runner.invoke(app, ["plan", "approve", "--plan", "ref"]).exit_code == 0
+
+    ok = runner.invoke(app, ["check", "--json"])
+    assert ok.exit_code == 0, ok.output
+
+
 def test_dot_prefixed_task_files_keep_their_leading_dot(tmp_path: Path, monkeypatch) -> None:
     _init(tmp_path, monkeypatch)
     assert runner.invoke(app, ["plan", "create", "P", "--slug", "p"]).exit_code == 0

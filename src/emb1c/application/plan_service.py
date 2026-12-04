@@ -178,6 +178,18 @@ class PlanService:
     def run_checks(self, root: Path) -> tuple[int, GateResult]:
         config = self._workspace.load_config(root)
         failed, messages = self._run_checks(root, config)
+        changed = self._git.changed_files(root)
+        if changed is not None and len(changed) >= 3:
+            plans = self._plans.list_plans(root)
+            has_approved_or_done = any(
+                p.approved or any(t.status == "done" for t in p.tasks) for p in plans
+            )
+            if not has_approved_or_done:
+                failed.append("plan-gate")
+                messages.append(
+                    f"{len(changed)} files changed in git without an approved plan or `emb1c done`. "
+                    "Run `emb1c plan create` (and `emb1c plan approve` if required)."
+                )
         return len(config.checks), GateResult(
             passed=not failed, failed_checks=failed, messages=messages
         )

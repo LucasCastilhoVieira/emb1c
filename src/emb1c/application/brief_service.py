@@ -122,6 +122,7 @@ class BriefService:
 
         content, tokens, truncated = self._assemble(
             checks=len(config.checks),
+            require_approval=config.require_approval,
             confidence=confidence,
             files=files,
             unknown=outcome.unknown_terms,
@@ -161,6 +162,7 @@ class BriefService:
     @staticmethod
     def _assemble(
         checks: int,
+        require_approval: bool,
         confidence: str,
         files: list[BriefFile],
         unknown: list[str],
@@ -189,8 +191,12 @@ class BriefService:
             lines.append(
                 f"not_found_in_code={','.join(unknown)} (search with identifier-style words)"
             )
+        if require_approval:
+            lines.append("require_approval=true|plan_required_if_files>=3")
         if checks:
-            lines.append("before_finishing=run `emb1c check` (project checks configured)")
+            lines.append(
+                "before_finishing=run `emb1c check` and `emb1c done` if a plan is active"
+            )
         sections = ["\n".join(lines)]
 
         if rules:

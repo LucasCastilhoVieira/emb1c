@@ -537,16 +537,9 @@ def check(
     except Emb1cError as exc:
         _fail(exc, mode)
 
-    if total == 0:
-        render_message(
-            "UNCONFIGURED: No checks configured in .emb1c/config.yaml. Add test/lint commands under `checks` in .emb1c/config.yaml.",
-            details={"root": str(root), "checks": 0, "status": "UNCONFIGURED"},
-            mode=mode,
-        )
-        return
     if not gate.passed:
         render_message(
-            f"{len(gate.failed_checks)} of {total} check(s) failed.",
+            f"{len(gate.failed_checks)} of {max(total, len(gate.failed_checks))} check(s) failed.",
             details={
                 "root": str(root),
                 "checks": total,
@@ -557,6 +550,13 @@ def check(
             ok=False,
         )
         raise typer.Exit(code=1)
+    if total == 0:
+        render_message(
+            "UNCONFIGURED: No checks configured in .emb1c/config.yaml. Add test/lint commands under `checks` in .emb1c/config.yaml.",
+            details={"root": str(root), "checks": 0, "status": "UNCONFIGURED"},
+            mode=mode,
+        )
+        return
     render_message(f"All {total} check(s) passed.", details={"root": str(root), "checks": total}, mode=mode)
 
 

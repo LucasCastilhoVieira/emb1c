@@ -391,3 +391,18 @@ def test_session_and_prompt_hooks_warn_when_plan_pending_approval(tmp_path: Path
     short_msg = json.loads(short_start.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert "APPROVAL REQUIRED:" in short_msg
     assert "emb1c plan next --claim" in short_msg
+
+
+def test_kiro_log_warns_on_three_distinct_writes_without_plan(tmp_path: Path, monkeypatch) -> None:
+    _project(tmp_path, monkeypatch)
+    for idx, fname in enumerate(("src/a.py", "src/b.py", "src/c.py"), start=1):
+        out = _run(
+            "log",
+            "kiro",
+            {"cwd": str(tmp_path), "tool_name": "fs_write", "tool_input": {"path": fname}},
+        )
+        if idx < 3:
+            assert out.stdout == ""
+        else:
+            assert "ACTION REQUIRED:" in out.stdout
+            assert "3 distinct files" in out.stdout

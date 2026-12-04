@@ -75,10 +75,9 @@ def _dispatch(event: str, agent: str, raw: str, container: AppContainer) -> Hook
         tool, args = _tool_call(payload, agent)
         path = _first(_extract_paths(args, tool))
         hooks.record(root, "tool", tool=tool, path=path)
-        if agent == "antigravity":
-            warning = hooks.track_write(root, path)
-            if warning:
-                return _inject(agent, warning)
+        warning = hooks.track_write(root, path)
+        if warning:
+            return _inject(agent, warning)
         return _neutral(event, agent)
     return _neutral(event, agent)
 

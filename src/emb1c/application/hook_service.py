@@ -208,7 +208,7 @@ class HookService:
             else:
                 reason = (
                     "emb1c: no task is claimed. Create a plan (`emb1c plan create`, "
-                    "`emb1c plan add-task --file <paths>`), ask the user to review "
+                    "`emb1c plan add-task --file <paths>` or `--quick`), ask the user to review "
                     ".emb1c/plans/<slug>/PLAN.md and run `emb1c plan approve`, then run "
                     "`emb1c plan next --claim <agent>`."
                 )
