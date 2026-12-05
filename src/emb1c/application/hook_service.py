@@ -61,7 +61,7 @@ class HookService:
         config = self._workspace.load_config(root)
         config_line = self._config_summary(config)
         if dedupe:
-            digest = hashlib.sha256(f"{text}|{config_line}".encode("utf-8")).hexdigest()[:16]
+            digest = hashlib.sha256(f"{text}|{config_line}".encode()).hexdigest()[:16]
             if self._state.load_marker(root) == digest:
                 return ""
             self._state.save_marker(root, digest)

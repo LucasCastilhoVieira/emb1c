@@ -9,7 +9,7 @@ import typer
 from emb1c import __version__
 from emb1c.domain.errors import Emb1cError, QualityGateError
 from emb1c.infrastructure.fs_store import find_project_root
-from emb1c.interface.container import build_container
+from emb1c.interface.container import AppContainer, build_container
 from emb1c.interface.hooks import AGENTS, MAX_STDIN_CHARS, run_hook
 from emb1c.interface.output import (
     OutputMode,
