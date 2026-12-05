@@ -15,6 +15,7 @@ import yaml
 
 from emb1c.domain.entities import (
     ROLE_GUIDELINES,
+    CompletedPlanAction,
     ContextDoc,
     Plan,
     ProjectConfig,
@@ -507,6 +508,25 @@ class FileSystemStore:
             )
         active = [p for p in plans if any(t.status != "done" for t in p.tasks)]
         return active[-1] if active else plans[-1]
+
+    def finalize_completed_plan(
+        self, root: Path, slug: str, action: CompletedPlanAction
+    ) -> str:
+        if action == "keep":
+            return "kept"
+        plan_dir = self._plans_dir(root) / slug
+        if not plan_dir.is_dir():
+            return "absent"
+        if action == "delete":
+            shutil.rmtree(plan_dir)
+            return "deleted"
+        archive_root = self._plans_dir(root) / "_archive"
+        archive_root.mkdir(parents=True, exist_ok=True)
+        target = archive_root / slug
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.move(str(plan_dir), str(target))
+        return "archived"
 
     def _render_plan_markdown(self, plan: Plan, language: str = "en") -> str:
         is_pt = self._is_pt(language)

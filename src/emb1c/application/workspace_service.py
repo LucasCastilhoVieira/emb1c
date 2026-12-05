@@ -52,7 +52,9 @@ class WorkspaceService:
             "language": config.language,
         }
         if sync_agents:
-            agents_path, action = self._sync_writer.sync(root, language=config.language)
+            agents_path, action = self._sync_writer.sync(
+                root, language=config.language, token_saver=config.token_saver
+            )
             details["agents_md"] = f"{agents_path.name} ({action})"
         ignore_path, ignore_action = self._workspace.ensure_gitignore(
             root, GITIGNORE_ENTRIES
@@ -80,8 +82,10 @@ class WorkspaceService:
         return details
 
     def sync(self, root: Path) -> tuple[Path, str]:
-        language = self._workspace.load_config(root).language
-        return self._sync_writer.sync(root, language=language)
+        config = self._workspace.load_config(root)
+        return self._sync_writer.sync(
+            root, language=config.language, token_saver=config.token_saver
+        )
 
     def load_config(self, root: Path):
         return self._workspace.load_config(root)

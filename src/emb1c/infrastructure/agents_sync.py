@@ -5,7 +5,7 @@ from pathlib import Path
 START_MARKER = "<!-- emb1c:start -->"
 END_MARKER = "<!-- emb1c:end -->"
 
-def build_protocol_block(language: str = "en") -> str:
+def build_protocol_block(language: str = "en", token_saver: bool = False) -> str:
     is_pt = language.strip().lower().startswith("pt")
     lang_line = (
         "3. Memory & Finish: run `emb1c done 01 --summary \"...\"` and `emb1c check`; persist bugfixes/conventions with `emb1c context add`/`append` or `emb1c rule add` (if STALE, run `emb1c context refresh <topic>`). "
@@ -13,6 +13,8 @@ def build_protocol_block(language: str = "en") -> str:
         if is_pt
         else "3. Memory & Finish: run `emb1c done 01 --summary \"...\"` and `emb1c check`; persist non-obvious bugfixes/conventions with `emb1c context add`/`append` or `emb1c rule add` (if STALE, run `emb1c context refresh <topic>`)."
     )
+    if token_saver:
+        lang_line += " TOKEN_SAVER=on: read line ranges (@start-end) or `emb1c scan --skeleton` instead of full files; keep replies concise."
     return "\n".join(
         [
             START_MARKER,
@@ -29,9 +31,9 @@ PROTOCOL_BLOCK = build_protocol_block("en")
 
 
 class AgentsMdSyncWriter:
-    def sync(self, root: Path, language: str = "en") -> tuple[Path, str]:
+    def sync(self, root: Path, language: str = "en", token_saver: bool = False) -> tuple[Path, str]:
         target = root / "AGENTS.md"
-        block = build_protocol_block(language)
+        block = build_protocol_block(language, token_saver=token_saver)
 
         if not target.exists():
             target.write_text(block + "\n", encoding="utf-8")

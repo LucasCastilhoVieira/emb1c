@@ -359,6 +359,11 @@ def plan_create(
     criteria: list[str] = typer.Option(
         [], "--criteria", "-c", help="Acceptance criteria for --quick mode."
     ),
+    authorized: bool = typer.Option(
+        False,
+        "--authorized",
+        help="Confirm user authorization when allow_plan_create is false.",
+    ),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
@@ -374,6 +379,7 @@ def plan_create(
             role=role,
             files=files,
             criteria=criteria,
+            authorized=authorized,
         )
     except Emb1cError as exc:
         _fail(exc, mode)
@@ -532,6 +538,12 @@ def plan_release(
 
 @app.command(help="Run the checks from config.yaml without completing any task.")
 def check(
+    approve_commands: bool = typer.Option(
+        False,
+        "--approve-commands",
+        "-y",
+        help="Approve running configured checks when require_command_approval is true.",
+    ),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
@@ -539,7 +551,7 @@ def check(
     container = build_container()
     root = find_project_root()
     try:
-        total, gate = container.plan.run_checks(root)
+        total, gate = container.plan.run_checks(root, approve_commands=approve_commands)
     except Emb1cError as exc:
         _fail(exc, mode)
 
@@ -566,6 +578,30 @@ def check(
     render_message(f"All {total} check(s) passed.", details={"root": str(root), "checks": total}, mode=mode)
 
 
+@app.command(help="Grant or revoke ad-hoc write approval when allow_plan_create is false.")
+def allow(
+    files: list[str] = typer.Option(
+        [], "--file", "-f", help="Limit approval to specific file(s)/glob(s) (default: all)."
+    ),
+    revoke: bool = typer.Option(False, "--revoke", "-r", help="Revoke ad-hoc write approval."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    if revoke:
+        container.hook.revoke_write_approval(root)
+        render_message("Ad-hoc write approval revoked.", details={"root": str(root)}, mode=mode)
+        return
+    scope = container.hook.grant_write_approval(root, files=files or None)
+    render_message(
+        "Ad-hoc write approval granted.",
+        details={"root": str(root), "scope": scope},
+        mode=mode,
+    )
+
+
 @app.command(help="Run quality gates, mark task done, and update handoff.md.")
 def done(
     task_id: str = typer.Argument(..., help="Completed task ID (e.g. 01)."),
@@ -574,6 +610,12 @@ def done(
     skip_checks: bool = typer.Option(False, "--skip-checks", help="Skip checks from config.yaml."),
     allow_extra_files: bool = typer.Option(
         False, "--allow-extra-files", help="Allow completion with changes outside task files."
+    ),
+    approve_commands: bool = typer.Option(
+        False,
+        "--approve-commands",
+        "-y",
+        help="Approve running configured checks when require_command_approval is true.",
     ),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
@@ -589,19 +631,24 @@ def done(
             plan_slug=plan_slug,
             skip_checks=skip_checks,
             allow_extra_files=allow_extra_files,
+            approve_commands=approve_commands,
         )
     except Emb1cError as exc:
         _fail(exc, mode)
 
+    config = container.workspace.load_config(root)
+    done_details: dict[str, object] = {
+        "root": str(root),
+        "plan": plan.slug,
+        "task": task.id,
+        "next_task": nxt.id if nxt else "NONE",
+        "handoff": f".emb1c/plans/{plan.slug}/handoff.md",
+    }
+    if all(t.status == "done" for t in plan.tasks) and config.completed_plans != "keep":
+        done_details["plan_cleanup"] = config.completed_plans
     render_message(
         f"Task '{task.id}' completed.",
-        details={
-            "root": str(root),
-            "plan": plan.slug,
-            "task": task.id,
-            "next_task": nxt.id if nxt else "NONE",
-            "handoff": f".emb1c/plans/{plan.slug}/handoff.md",
-        },
+        details=done_details,
         mode=mode,
     )
 

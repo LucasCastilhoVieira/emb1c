@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 from emb1c.application.brief_service import BriefService
@@ -11,6 +12,8 @@ from emb1c.domain.rules import path_in_scope
 from emb1c.domain.search import tokenize
 
 HOOK_BRIEF_TOKENS = 600
+HOOK_BRIEF_SAVER_TOKENS = 350
+HOOK_BRIEF_SAVER_FILES = 3
 MIN_PROMPT_CHARS = 20
 MIN_PROMPT_WORDS = 4
 SESSION_MAX_CHARS = 800
@@ -24,6 +27,12 @@ ACTION_REQUIRED_NO_INDEX = (
     'Run emb1c brief "<english/identifier keywords>" --plain before reading or grepping files.'
 )
 MULTI_FILE_EDIT_THRESHOLD = 3
+_SHELL_WRITE_RE = re.compile(
+    r"(?:^|[;&|]\s*)(?:sed\s+-i|perl\s+-[pi]|tee\s+|rm\s+|mv\s+|cp\s+|touch\s+|patch\s+|git\s+apply)"
+    r"|(?:^|[^0-9&])>{1,2}(?!\s*/dev/null|\s*&\d)"
+    r"|(?:python3?|node)\s+-[ce]\s+.*(?:write|open\(|unlink|replace\(|fs\.)",
+    re.IGNORECASE,
+)
 
 
 class HookService:
@@ -49,8 +58,10 @@ class HookService:
 
     def prompt_context(self, root: Path, prompt: str, dedupe: bool = False) -> str:
         text = self._strip_plan_prefix(prompt.strip())
+        config = self._workspace.load_config(root)
+        config_line = self._config_summary(config)
         if dedupe:
-            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+            digest = hashlib.sha256(f"{text}|{config_line}".encode("utf-8")).hexdigest()[:16]
             if self._state.load_marker(root) == digest:
                 return ""
             self._state.save_marker(root, digest)
@@ -60,15 +71,20 @@ class HookService:
                 self._state.append_usage(
                     root, {"event": "prompt", "injected": True, "why": "approval-gate"}
                 )
-                return approval_note
+                return f"{approval_note}\n{config_line}"
             return ""
         if self._index_store.load_index(root) is None:
             self._state.append_usage(root, {"event": "prompt", "injected": True, "why": "no-index"})
             output = ACTION_REQUIRED_NO_INDEX
             if approval_note:
                 output += "\n\n" + approval_note
-            return output
-        result = self._brief.build_brief(root, text, max_tokens=HOOK_BRIEF_TOKENS)
+            return f"{output}\n{config_line}"
+        result = self._brief.build_brief(
+            root,
+            text,
+            max_files=HOOK_BRIEF_SAVER_FILES if config.token_saver else 5,
+            max_tokens=HOOK_BRIEF_SAVER_TOKENS if config.token_saver else HOOK_BRIEF_TOKENS,
+        )
         total_terms = len(tokenize(text))
         mostly_unknown = total_terms > 0 and len(result.unknown_terms) * 2 > total_terms
         needs_manual_brief = result.confidence != "high" or mostly_unknown
@@ -85,10 +101,26 @@ class HookService:
         output = "emb1c brief (automatic, local index):\n" + result.content
         if needs_manual_brief:
             output += "\n\n" + ACTION_REQUIRED_BRIEF
-        approval_note = self._pending_approval_note(root)
         if approval_note:
             output += "\n\n" + approval_note
-        return output
+        if config.token_saver:
+            output += (
+                "\n\nTOKEN_SAVER=on: Prefer line-range reads (start-end from brief) "
+                "or `emb1c scan --skeleton` over reading full files; keep replies concise."
+            )
+        return f"{output}\n\n{config_line}"
+
+    @staticmethod
+    def _config_summary(config: object) -> str:
+        return (
+            f"emb1c config: language={config.language}"
+            f"|require_approval={'yes' if config.require_approval else 'no'}"
+            f"|allow_plan_create={'yes' if config.allow_plan_create else 'no'}"
+            f"|command_approval={'yes' if config.require_command_approval else 'no'}"
+            f"|completed_plans={config.completed_plans}"
+            f"|token_saver={'yes' if config.token_saver else 'no'}"
+            f"|checks={len(config.checks)}"
+        )
 
     def _pending_approval_note(self, root: Path) -> str | None:
         config = self._workspace.load_config(root)
@@ -102,6 +134,13 @@ class HookService:
         if not pending:
             if any(any(t.status != "done" for t in p.tasks) for p in self._plans.list_plans(root)):
                 return None
+            if not config.allow_plan_create:
+                if self._state.load_marker(root, name="write_allow"):
+                    return None
+                return (
+                    "APPROVAL GATE ACTIVE (require_approval=true, allow_plan_create=false): "
+                    "Ask the user to run `emb1c allow` before editing any code."
+                )
             return (
                 "APPROVAL GATE ACTIVE (require_approval=true): Chat instructions do NOT bypass this gate. "
                 "Create a plan and wait for the user to run `emb1c plan approve` before editing any code."
@@ -164,6 +203,10 @@ class HookService:
         summary_parts = [checks_str, f"plans={len(plan_lines)}", ctx_str, f"rules={rules_count}"]
         if config.require_approval:
             summary_parts.append("require_approval=yes")
+        if not config.allow_plan_create:
+            summary_parts.append("allow_plan_create=no")
+        if config.require_command_approval:
+            summary_parts.append("command_approval=required")
         if config.language != "en":
             summary_parts.append(f"language={config.language}")
         lines = ["|".join(summary_parts)]
@@ -185,10 +228,11 @@ class HookService:
 
     def check_write(self, root: Path, raw_path: str) -> str | None:
         """Return a reason to block the write, or None to allow it."""
-        if not self._workspace.load_config(root).require_approval:
+        config = self._workspace.load_config(root)
+        if not config.require_approval:
             return None
         rel = self._workspace.normalize_rel_path(root, raw_path)
-        if Path(rel).is_absolute() or rel.startswith("../") or rel.startswith(".emb1c/"):
+        if Path(rel).is_absolute() or rel.startswith("/") or rel.startswith("../") or rel.startswith(".emb1c/"):
             return None
 
         plans = self._plans.list_plans(root)
@@ -210,6 +254,15 @@ class HookService:
                     f"Ask the user to review .emb1c/plans/{p.slug}/PLAN.md and run "
                     f"`emb1c plan approve --plan {p.slug}`, then run `emb1c plan next --claim <agent>`."
                 )
+            elif not config.allow_plan_create:
+                if self._is_adhoc_write_allowed(root, rel):
+                    reason = None
+                else:
+                    reason = (
+                        "emb1c: require_approval is enabled and allow_plan_create is false. "
+                        "Ask the user to run `emb1c allow` (or `emb1c allow --file <path>`) "
+                        "before editing files."
+                    )
             else:
                 reason = (
                     "emb1c: no task is claimed. Create a plan (`emb1c plan create`, "
@@ -222,6 +275,33 @@ class HookService:
         self._state.append_usage(
             root, {"event": "pre-write", "path": rel, "blocked": reason is not None}
         )
+        return reason
+
+    def check_shell_write(self, root: Path, command: str) -> str | None:
+        """Block shell commands that appear to edit files when require_approval is active."""
+        config = self._workspace.load_config(root)
+        if not config.require_approval:
+            return None
+        stripped = command.strip()
+        if not stripped or stripped.startswith("emb1c "):
+            return None
+        if not _SHELL_WRITE_RE.search(stripped):
+            return None
+        if not config.allow_plan_create and self._state.load_marker(root, name="write_allow") == "*":
+            return None
+        claimed = [
+            (plan, task)
+            for plan in self._plans.list_plans(root)
+            for task in plan.tasks
+            if task.status == "doing" and plan.approved
+        ]
+        if any(not task.files for _, task in claimed):
+            return None
+        reason = (
+            "emb1c: shell command appears to modify files while require_approval is active. "
+            "Use file-editing tools within an approved task (or `emb1c allow`) instead of shell writes."
+        )
+        self._state.append_usage(root, {"event": "pre-write", "tool": "shell", "blocked": True})
         return reason
 
     @staticmethod
@@ -245,15 +325,44 @@ class HookService:
             "only the listed files."
         )
 
+    def grant_write_approval(self, root: Path, files: list[str] | None = None) -> list[str]:
+        """Allow ad-hoc writes without a plan when allow_plan_create is false."""
+        if not files:
+            self._state.save_marker(root, "*", name="write_allow")
+            return ["*"]
+        normalized = [self._workspace.normalize_rel_path(root, f) for f in files]
+        existing = self._state.load_marker(root, name="write_allow")
+        if existing == "*":
+            return ["*"]
+        current = [p for p in existing.splitlines() if p] if existing else []
+        for item in normalized:
+            if item not in current:
+                current.append(item)
+        self._state.save_marker(root, "\n".join(current), name="write_allow")
+        return current
+
+    def revoke_write_approval(self, root: Path) -> None:
+        """Revoke ad-hoc write approval."""
+        self._state.clear_marker(root, name="write_allow")
+
+    def _is_adhoc_write_allowed(self, root: Path, rel: str) -> bool:
+        raw = self._state.load_marker(root, name="write_allow")
+        if not raw:
+            return False
+        if raw.strip() == "*":
+            return True
+        allowed = [p for p in raw.splitlines() if p]
+        return bool(allowed) and path_in_scope(rel, allowed)
+
     def record(self, root: Path, event: str, **fields: object) -> None:
         self._state.append_usage(root, {"event": event, **fields})
 
     def track_write(self, root: Path, raw_path: str | None) -> str | None:
         """Track distinct edited files and warn when 3+ are touched without an active plan."""
-        if not raw_path:
+        if not raw_path or not self._workspace.load_config(root).allow_plan_create:
             return None
         rel = self._workspace.normalize_rel_path(root, raw_path)
-        if Path(rel).is_absolute() or rel.startswith("../") or rel.startswith(".emb1c/"):
+        if Path(rel).is_absolute() or rel.startswith("/") or rel.startswith("../") or rel.startswith(".emb1c/"):
             return None
         has_active_plan = any(
             t.status in ("todo", "doing")

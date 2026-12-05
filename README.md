@@ -72,6 +72,11 @@ emb1c plan next --claim kiro-1
 # Optional review step (require_approval: true in config.yaml): read .emb1c/plans/<slug>/PLAN.md, then approve
 emb1c plan approve --plan <slug>
 
+# Ad-hoc write approval when allow_plan_create: false and require_approval: true
+emb1c allow
+emb1c allow --file src/api/auth.py
+emb1c allow --revoke
+
 # Task files accept exact paths, directories (src/api) and globs (src/api/*.py)
 emb1c plan add-task "Refactor API" --file src/api
 
@@ -100,7 +105,11 @@ emb1c status
 | `checks` | auto-detected | Shell commands run by `emb1c check` and `emb1c done` (auto-detected on `init` for pytest, npm/pnpm/yarn, Go, Cargo). `emb1c check` warns `UNCONFIGURED` when empty and fails `plan-gate` if 3+ git files changed without an approved plan or `done`. |
 | `check_timeout` | `300` | Seconds each check may run. A check that exceeds it is killed and counts as failed. |
 | `claim_ttl_minutes` | `120` | Age after which an in-progress claim is listed as stale by `emb1c status`. |
-| `require_approval` | `false` | When `true`, `plan create` warns `APPROVAL REQUIRED`, `plan next --claim` and `done` refuse until `emb1c plan approve` is run, hooks surface pending approval, and write hooks block edits outside an approved task. |
+| `require_approval` | `false` | When `true`, `plan create` warns `APPROVAL REQUIRED`, `plan next --claim` and `done` refuse until `emb1c plan approve` is run, hooks surface pending approval, and write hooks block edits (including shell write commands) outside an approved task. |
+| `allow_plan_create` | `true` | When `false`, `emb1c plan create` requires `--authorized`, `track_write` and `emb1c check` `plan-gate` do not demand a plan, and `emb1c allow` can grant ad-hoc write approval when `require_approval: true`. |
+| `require_command_approval` | `false` | When `true`, `emb1c check` and `emb1c done` require `--approve-commands` (`-y`) before running configured `checks`. |
+| `completed_plans` | `"keep"` | Action on `.emb1c/plans/<slug>/` when all tasks finish in `emb1c done`: `"keep"`, `"archive"` (moves to `_archive/`), or `"delete"`. |
+| `token_saver` | `false` | When `true`, lowers the `hook prompt` brief budget (350 tokens, 3 files) and instructs the agent via `AGENTS.md` and `hook prompt` to read line ranges (`@start-end`) or `--skeleton` instead of full files. |
 | `default_max_tokens` | `2000` | Default budget for `emb1c pack` and `emb1c brief`. |
 | `glossary` | `{}` | Extra Portuguese → English words for `emb1c brief` (see below). |
 
@@ -127,13 +136,13 @@ Only Kiro and Antigravity were run against the real CLI. The Claude Code, Codex 
 Rules the hooks follow:
 
 - They never fail the agent. Any error, invalid input, or a directory without `.emb1c/` produces no output and exit code 0.
-- Only prompts of at least 20 characters and 4 words are considered (except when `require_approval: true` and an active plan is still unapproved, where even short prompts receive `APPROVAL REQUIRED`). When the index is missing, `confidence != high`, or more than half of the terms fall into `not_found_in_code`, the hook appends `ACTION REQUIRED` asking the agent to run `emb1c brief` manually. Brief injection is capped at 600 estimated tokens.
-- The `log` (`postToolUse`/`PostToolUse`) hook tracks distinct edited files and warns when 3+ files are modified without an active plan.
+- Only prompts of at least 20 characters and 4 words are considered (except when `require_approval: true`, where even short prompts receive `APPROVAL REQUIRED` / `APPROVAL GATE ACTIVE`). `hook prompt` re-reads `.emb1c/config.yaml` on every prompt and appends a compact `emb1c config:` summary (invalidating dedupe if config changed). When the index is missing, `confidence != high`, or more than half of the terms fall into `not_found_in_code`, the hook appends `ACTION REQUIRED` asking the agent to run `emb1c brief` manually. Brief injection is capped at 600 estimated tokens (or 350 when `token_saver: true`).
+- The `log` (`postToolUse`/`PostToolUse`) hook tracks distinct edited files and warns when 3+ files are modified without an active plan (unless `allow_plan_create: false`).
 - The hooks do not build the index. Run `emb1c init --agent ...` or `emb1c brief` once.
 - Each call is appended to `.emb1c/usage.jsonl` (event, tool, path, confidence, tokens; never the prompt text; rotated at 256 KB). Use it to check whether the injection happens and what it costs.
 - An existing `.kiro/agents/emb1c.json` that emb1c did not write is left untouched. An invalid `.agents/hooks.json` is not modified.
 - The hooks call `emb1c` from `PATH`. If it is missing, the agent shows a warning and lets the tool run, so the write gate is off.
-- The write gate only sees each agent's file-writing tool. A shell command such as `sed -i` bypasses it. `emb1c done` is still the check that compares changed files with the task.
+- For Antigravity (`run_command`), Claude Code (`Bash`), Kiro (`execute_bash`) and Cursor (`Shell`), `PreToolUse` also inspects shell commands and blocks obvious file-writing commands (`sed -i`, `tee`, `rm`, `mv`, `cp`, `>`, `python -c` writes, etc.) when `require_approval: true` is active without an approved unrestricted task or global `emb1c allow`. `emb1c done` and `emb1c check` (`plan-gate`) remain the final verification against git changes.
 - Antigravity's exit-code contract for hooks is undocumented, so its hooks always exit 0 and answer with JSON.
 
 Whether the injected brief lowers agent cost has not been measured. Check `usage.jsonl` and the credits of your own runs before relying on it.

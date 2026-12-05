@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 TaskRole = Literal["architect", "coder", "tester", "reviewer"]
 TaskStatus = Literal["todo", "doing", "done"]
 PlanMode = Literal["full", "quick"]
+CompletedPlanAction = Literal["keep", "archive", "delete"]
 StaleState = Literal["OK", "STALE", "MISSING"]
 
 VALID_ROLES: tuple[TaskRole, ...] = ("architect", "coder", "tester", "reviewer")
@@ -28,6 +29,10 @@ class ProjectConfig(BaseModel):
     glossary: dict[str, list[str]] = Field(default_factory=dict)
     claim_ttl_minutes: int = Field(default=120, gt=0)
     require_approval: bool = False
+    allow_plan_create: bool = True
+    require_command_approval: bool = False
+    completed_plans: CompletedPlanAction = "keep"
+    token_saver: bool = False
     default_max_tokens: int = 2000
     ignore: list[str] = Field(
         default_factory=lambda: [

@@ -92,6 +92,10 @@ def _pre_write(
         reason = container.hook.check_write(root, path)
         if reason:
             break
+    if reason is None and not paths:
+        shell_cmd = _extract_shell_command(args, tool)
+        if shell_cmd:
+            reason = container.hook.check_shell_write(root, shell_cmd)
     if agent == "antigravity":
         if reason:
             return HookOutcome(stdout=json.dumps({"decision": "deny", "reason": reason}))
@@ -154,6 +158,16 @@ def _tool_call(payload: dict[str, object], agent: str) -> tuple[str, object]:
 
 def _first(paths: list[str]) -> str | None:
     return paths[0] if paths else None
+
+
+def _extract_shell_command(tool_input: object, tool: str = "") -> str | None:
+    if tool == "apply_patch" or not isinstance(tool_input, dict):
+        return None
+    for key in ("CommandLine", "command", "cmd"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
 
 
 def _extract_paths(tool_input: object, tool: str = "") -> list[str]:

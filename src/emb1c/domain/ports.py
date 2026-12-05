@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Protocol
 
 from emb1c.domain.entities import (
+    CompletedPlanAction,
     ContextDoc,
     Plan,
     ProjectConfig,
@@ -38,6 +39,9 @@ class PlanStore(Protocol):
     def save_plan(self, root: Path, plan: Plan) -> Path: ...
     def load_plan(self, root: Path, slug: str | None = None) -> Plan: ...
     def list_plans(self, root: Path) -> list[Plan]: ...
+    def finalize_completed_plan(
+        self, root: Path, slug: str, action: CompletedPlanAction
+    ) -> str: ...
 
 
 class RuleStore(Protocol):
@@ -65,7 +69,7 @@ class CommandRunner(Protocol):
 
 
 class AgentSyncWriter(Protocol):
-    def sync(self, root: Path, language: str = "en") -> tuple[Path, str]: ...
+    def sync(self, root: Path, language: str = "en", token_saver: bool = False) -> tuple[Path, str]: ...
     def unsync(self, root: Path) -> tuple[Path, str]: ...
 
 

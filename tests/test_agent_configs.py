@@ -33,6 +33,7 @@ def test_init_kiro_writes_agent_and_warms_index(tmp_path: Path, monkeypatch) -> 
     assert data["name"] == "emb1c"
     assert data["hooks"]["userPromptSubmit"][0]["command"] == "emb1c hook prompt --agent kiro"
     assert data["hooks"]["preToolUse"][0]["matcher"] == "write"
+    assert data["hooks"]["preToolUse"][1]["matcher"] == "execute_bash"
     assert (tmp_path / ".emb1c" / "index.json").is_file()
     assert "indexed_files=2" in res.output  # app.py and AGENTS.md
 
@@ -126,7 +127,7 @@ def test_init_claude_writes_local_settings_and_keeps_user_hooks(tmp_path: Path, 
     assert data["permissions"] == mine["permissions"]
     pre = data["hooks"]["PreToolUse"]
     assert pre[0] == mine["hooks"]["PreToolUse"][0]
-    assert pre[1]["matcher"] == "Edit|Write|NotebookEdit"
+    assert pre[1]["matcher"] == "Edit|Write|NotebookEdit|Bash"
     assert pre[1]["hooks"][0]["command"] == "emb1c hook pre-write --agent claude"
     assert data["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"] == (
         "emb1c hook prompt --agent claude"
@@ -164,6 +165,7 @@ def test_init_cursor_uses_flat_entries_and_keeps_foreign_ones(tmp_path: Path, mo
     assert data["hooks"]["afterFileEdit"] == [{"command": "./fmt.sh"}]
     assert data["hooks"]["beforeSubmitPrompt"][0]["command"] == "emb1c hook prompt --agent cursor"
     assert data["hooks"]["preToolUse"][0]["matcher"] == "Write"
+    assert data["hooks"]["preToolUse"][1]["matcher"] == "Shell"
     assert data["hooks"]["postToolUse"][0]["command"] == "emb1c hook after-tool --agent cursor"
 
     assert runner.invoke(app, ["remove", "--yes", "--plain"]).exit_code == 0

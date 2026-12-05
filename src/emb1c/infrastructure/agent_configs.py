@@ -32,7 +32,12 @@ def _kiro_config() -> dict[str, Any]:
                     "matcher": "write",
                     "command": "emb1c hook pre-write --agent kiro",
                     "timeout_ms": ms,
-                }
+                },
+                {
+                    "matcher": "execute_bash",
+                    "command": "emb1c hook pre-write --agent kiro",
+                    "timeout_ms": ms,
+                },
             ],
             "postToolUse": [
                 {"matcher": "write", "command": "emb1c hook log --agent kiro", "timeout_ms": ms}
@@ -54,7 +59,10 @@ def _antigravity_entry() -> dict[str, Any]:
         "SessionStart": [handler("session")],
         "PreInvocation": [handler("prompt")],
         "PreToolUse": [
-            {"matcher": "write_file|edit_file|write_to_file", "hooks": [handler("pre-write")]}
+            {
+                "matcher": "write_file|edit_file|write_to_file|run_command",
+                "hooks": [handler("pre-write")],
+            }
         ],
         "PostToolUse": [
             {"matcher": "write_file|edit_file|write_to_file", "hooks": [handler("log")]}
@@ -120,7 +128,7 @@ def _claude_hooks() -> dict[str, Any]:
         {
             "SessionStart": ("startup|resume", "session"),
             "UserPromptSubmit": (None, "prompt"),
-            "PreToolUse": ("Edit|Write|NotebookEdit", "pre-write"),
+            "PreToolUse": ("Edit|Write|NotebookEdit|Bash", "pre-write"),
             "PostToolUse": ("Edit|Write|NotebookEdit", "log"),
         },
     )
@@ -151,7 +159,7 @@ def _cursor_hooks() -> dict[str, Any]:
     return {
         "sessionStart": [entry("session")],
         "beforeSubmitPrompt": [entry("prompt")],
-        "preToolUse": [entry("pre-write", "Write")],
+        "preToolUse": [entry("pre-write", "Write"), entry("pre-write", "Shell")],
         "postToolUse": [entry("after-tool")],
     }
 

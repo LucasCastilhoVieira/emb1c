@@ -418,3 +418,132 @@ def test_prompt_hook_reminds_approval_gate_even_without_plan(tmp_path: Path, mon
     msg = json.loads(out.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert "APPROVAL GATE ACTIVE (require_approval=true)" in msg
     assert "do NOT bypass this gate" in msg
+
+
+def test_allow_plan_create_false_disables_three_file_warning_and_plan_prompt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _project(tmp_path, monkeypatch, require_approval=False)
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["allow_plan_create"] = False
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    for fname in ("src/a.py", "src/b.py", "src/c.py"):
+        out = _run(
+            "log",
+            "kiro",
+            {"cwd": str(tmp_path), "tool_name": "fs_write", "tool_input": {"path": fname}},
+        )
+        assert out.stdout == ""
+
+    cfg["require_approval"] = True
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    blocked = _run(
+        "pre-write", "kiro", {"cwd": str(tmp_path), "tool_input": {"path": "src/invoice.py"}}
+    )
+    assert blocked.code == 2
+    assert "allow_plan_create is false" in blocked.stderr
+    assert "emb1c plan create" not in blocked.stderr
+
+    # Scoped ad-hoc approval via `emb1c allow --file`
+    assert runner.invoke(app, ["allow", "--file", "src/invoice.py", "--plain"]).exit_code == 0
+    assert (
+        _run("pre-write", "kiro", {"cwd": str(tmp_path), "tool_input": {"path": "src/invoice.py"}}).code
+        == 0
+    )
+    assert (
+        _run("pre-write", "kiro", {"cwd": str(tmp_path), "tool_input": {"path": "src/other.py"}}).code
+        == 2
+    )
+
+    # Revoke blocks again, then global `emb1c allow` unlocks all
+    assert runner.invoke(app, ["allow", "--revoke", "--plain"]).exit_code == 0
+    assert (
+        _run("pre-write", "kiro", {"cwd": str(tmp_path), "tool_input": {"path": "src/invoice.py"}}).code
+        == 2
+    )
+    assert runner.invoke(app, ["allow", "--plain"]).exit_code == 0
+    assert (
+        _run("pre-write", "kiro", {"cwd": str(tmp_path), "tool_input": {"path": "src/other.py"}}).code
+        == 0
+    )
+
+
+def test_prompt_hook_reads_updated_config_on_every_prompt(tmp_path: Path, monkeypatch) -> None:
+    _indexed(tmp_path, monkeypatch, require_approval=False)
+    payload = {"cwd": str(tmp_path), "lastUserInput": TASK, "hookEventName": "PreInvocation"}
+
+    first = json.loads(_run("prompt", "antigravity", payload).stdout)
+    msg1 = first["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "emb1c config: language=en|require_approval=no|allow_plan_create=yes" in msg1
+
+    # Same prompt + unchanged config is still deduped
+    assert json.loads(_run("prompt", "antigravity", payload).stdout) == {}
+
+    # Updating config.yaml invalidates dedupe and surfaces new settings immediately
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["require_approval"] = True
+    cfg["language"] = "pt-BR"
+    cfg["completed_plans"] = "archive"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    second = json.loads(_run("prompt", "antigravity", payload).stdout)
+    msg2 = second["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert (
+        "emb1c config: language=pt-BR|require_approval=yes|allow_plan_create=yes"
+        "|command_approval=no|completed_plans=archive"
+    ) in msg2
+
+
+def test_token_saver_surfaces_guidance_in_hook_and_agents_md(tmp_path: Path, monkeypatch) -> None:
+    _indexed(tmp_path, monkeypatch, require_approval=False)
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["token_saver"] = True
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    out = _run("prompt", "kiro", {"cwd": str(tmp_path), "prompt": TASK})
+    assert "token_saver=yes" in out.stdout
+    assert "TOKEN_SAVER=on" in out.stdout
+
+    assert runner.invoke(app, ["sync", "--plain"]).exit_code == 0
+    agents_md = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
+    assert "TOKEN_SAVER=on" in agents_md
+
+
+def test_pre_write_blocks_shell_write_bypass_when_require_approval_is_true(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _project(tmp_path, monkeypatch, require_approval=True)
+
+    # Read-only and emb1c commands are allowed
+    for cmd in ("git status", "emb1c brief foo --plain", "pytest -q"):
+        ok_ag = json.loads(
+            _run(
+                "pre-write",
+                "antigravity",
+                {"cwd": str(tmp_path), "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+            ).stdout
+        )
+        assert ok_ag["decision"] == "allow"
+
+    # Shell write commands are blocked
+    for cmd in ("sed -i 's/a/b/' src/invoice.py", "echo hi > src/invoice.py", "python3 -c \"open('x','w').write('y')\""):
+        deny_ag = json.loads(
+            _run(
+                "pre-write",
+                "antigravity",
+                {"cwd": str(tmp_path), "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+            ).stdout
+        )
+        assert deny_ag["decision"] == "deny"
+        assert "shell command appears to modify files" in deny_ag["reason"]
+
+        deny_claude = _run(
+            "pre-write",
+            "claude",
+            {"cwd": str(tmp_path), "tool_name": "Bash", "tool_input": {"command": cmd}},
+        )
+        assert deny_claude.code == 2

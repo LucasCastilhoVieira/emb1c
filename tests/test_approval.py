@@ -106,3 +106,93 @@ def test_done_blocked_until_plan_is_approved(tmp_path: Path, monkeypatch) -> Non
     assert runner.invoke(app, ["plan", "approve", "--plan", "q1"]).exit_code == 0
     ok = runner.invoke(app, ["done", "01", "--summary", "Finished", "--plain"])
     assert ok.exit_code == 0, ok.output
+
+
+def test_allow_plan_create_false_blocks_until_authorized(tmp_path: Path, monkeypatch) -> None:
+    _init(tmp_path, monkeypatch, require_approval=False)
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["allow_plan_create"] = False
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    blocked = runner.invoke(app, ["plan", "create", "Blocked", "--quick", "--slug", "b1", "--plain"])
+    assert blocked.exit_code == 1
+    assert "allow_plan_create: false" in blocked.output
+
+    ok = runner.invoke(
+        app, ["plan", "create", "Allowed", "--quick", "--slug", "b1", "--authorized", "--plain"]
+    )
+    assert ok.exit_code == 0, ok.output
+
+
+def test_require_command_approval_blocks_check_and_done_until_approved(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _init(tmp_path, monkeypatch, require_approval=False)
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["checks"] = ['python -c "print(1)"']
+    cfg["require_command_approval"] = True
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    blocked_check = runner.invoke(app, ["check", "--plain"])
+    assert blocked_check.exit_code == 1
+    assert "require_command_approval: true" in blocked_check.output
+
+    ok_check = runner.invoke(app, ["check", "--approve-commands", "--plain"])
+    assert ok_check.exit_code == 0, ok_check.output
+
+    assert runner.invoke(app, ["plan", "create", "Task", "--quick", "--slug", "cmd"]).exit_code == 0
+    blocked_done = runner.invoke(app, ["done", "01", "--summary", "Done", "--plain"])
+    assert blocked_done.exit_code == 1
+    assert "require_command_approval: true" in blocked_done.output
+
+    ok_done = runner.invoke(app, ["done", "01", "--summary", "Done", "--approve-commands", "--plain"])
+    assert ok_done.exit_code == 0, ok_done.output
+
+
+def test_completed_plans_archive_and_delete(tmp_path: Path, monkeypatch) -> None:
+    _init(tmp_path, monkeypatch, require_approval=False)
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["completed_plans"] = "archive"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    assert runner.invoke(app, ["plan", "create", "Arch", "--quick", "--slug", "arch"]).exit_code == 0
+    res_arch = runner.invoke(app, ["done", "01", "--summary", "Done", "--plain"])
+    assert res_arch.exit_code == 0, res_arch.output
+    assert not (tmp_path / ".emb1c" / "plans" / "arch").exists()
+    assert (tmp_path / ".emb1c" / "plans" / "_archive" / "arch" / "plan.json").is_file()
+
+    cfg["completed_plans"] = "delete"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    assert runner.invoke(app, ["plan", "create", "Del", "--quick", "--slug", "del"]).exit_code == 0
+    res_del = runner.invoke(app, ["done", "01", "--summary", "Done", "--plain"])
+    assert res_del.exit_code == 0, res_del.output
+    assert not (tmp_path / ".emb1c" / "plans" / "del").exists()
+    assert not (tmp_path / ".emb1c" / "plans" / "_archive" / "del").exists()
+
+
+def test_allow_plan_create_false_skips_plan_gate_in_check(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=tmp_path, check=True)
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / name).write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "a.py", "b.py", "c.py"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+    assert runner.invoke(app, ["init", "--plain"]).exit_code == 0
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["allow_plan_create"] = False
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / name).write_text("x = 2\n", encoding="utf-8")
+
+    res = runner.invoke(app, ["check", "--json"])
+    assert res.exit_code == 0, res.output

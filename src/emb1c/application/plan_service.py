@@ -141,10 +141,17 @@ class PlanService:
         role: str = "coder",
         files: list[str] | None = None,
         criteria: list[str] | None = None,
+        authorized: bool = False,
     ) -> tuple[Plan, Path]:
+        config = self._workspace.load_config(root)
+        if not config.allow_plan_create and not authorized:
+            raise ApprovalRequiredError(
+                "Plan creation is disabled (allow_plan_create: false in .emb1c/config.yaml). "
+                "Present the proposed plan in chat and ask the user to authorize or run with `--authorized`."
+            )
         valid_role = validate_role(role)
         plan_slug = slugify(slug) if slug else f"{date.today().strftime('%Y-%m')}-{slugify(title)}"
-        is_pt = self._workspace.load_config(root).language.strip().lower().startswith("pt")
+        is_pt = config.language.strip().lower().startswith("pt")
         normalized_files = [self._workspace.normalize_rel_path(root, f) for f in (files or [])]
 
         tasks: list[TaskItem] = []
@@ -305,11 +312,16 @@ class PlanService:
                 messages.append(f"Check failed: `{cmd}` ({tail})")
         return failed, messages
 
-    def run_checks(self, root: Path) -> tuple[int, GateResult]:
+    def run_checks(self, root: Path, approve_commands: bool = False) -> tuple[int, GateResult]:
         config = self._workspace.load_config(root)
+        if config.require_command_approval and config.checks and not approve_commands:
+            raise ApprovalRequiredError(
+                "Command execution requires approval (require_command_approval: true in .emb1c/config.yaml). "
+                "Review `checks` and re-run with `--approve-commands`."
+            )
         failed, messages = self._run_checks(root, config)
         changed = self._git.changed_files(root)
-        if changed is not None and len(changed) >= 3:
+        if config.allow_plan_create and changed is not None and len(changed) >= 3:
             plans = self._plans.list_plans(root)
             has_approved_or_done = any(
                 p.approved or any(t.status == "done" for t in p.tasks) for p in plans
@@ -363,6 +375,7 @@ class PlanService:
         plan_slug: str | None = None,
         skip_checks: bool = False,
         allow_extra_files: bool = False,
+        approve_commands: bool = False,
     ) -> tuple[Plan, TaskItem, TaskItem | None]:
         plan = self._plans.load_plan(root, plan_slug)
         task = get_task(plan, task_id)
@@ -375,6 +388,16 @@ class PlanService:
                     f"Plan '{plan.slug}' is not approved. Ask the user to review "
                     f".emb1c/plans/{plan.slug}/PLAN.md and run `emb1c plan approve --plan {plan.slug}`."
                 ],
+            )
+        if (
+            config.require_command_approval
+            and config.checks
+            and not skip_checks
+            and not approve_commands
+        ):
+            raise ApprovalRequiredError(
+                "Command execution requires approval (require_command_approval: true in .emb1c/config.yaml). "
+                "Review `checks` and re-run with `--approve-commands` (or `--skip-checks`)."
             )
 
         gate = self._evaluate_gates(
@@ -396,6 +419,8 @@ class PlanService:
             plan = self._plans.load_plan(root, plan_slug)
             task = complete_task_entity(plan, task.id, summary)
             self._plans.save_plan(root, plan)
+            if all(t.status == "done" for t in plan.tasks) and config.completed_plans != "keep":
+                self._plans.finalize_completed_plan(root, plan.slug, config.completed_plans)
         nxt, _ = find_next_available_task(plan)
         return plan, task, nxt
 
