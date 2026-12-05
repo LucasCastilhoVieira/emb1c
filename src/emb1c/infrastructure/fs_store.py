@@ -226,10 +226,13 @@ class FileSystemStore:
         config_path = emb1c_dir / CONFIG_FILE
         if not config_path.exists():
             config = ProjectConfig(language=language, checks=detect_checks(root))
-            config_path.write_text(
-                yaml.safe_dump(config.model_dump(), sort_keys=False, allow_unicode=True),
-                encoding="utf-8",
+            dumped = yaml.safe_dump(config.model_dump(), sort_keys=False, allow_unicode=True)
+            dumped = dumped.replace(
+                f"completed_plans: {config.completed_plans}\n",
+                f"completed_plans: {config.completed_plans}  # keep | archive | delete\n",
+                1,
             )
+            config_path.write_text(dumped, encoding="utf-8")
             created.append(config_path)
 
         rules_path = emb1c_dir / RULES_FILE

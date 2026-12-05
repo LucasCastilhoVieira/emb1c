@@ -66,13 +66,15 @@ class HookService:
                 return ""
             self._state.save_marker(root, digest)
         approval_note = None if text.startswith("/") else self._pending_approval_note(root)
+        if text.startswith("/"):
+            return ""
         if not self._looks_like_task(text):
             if approval_note:
                 self._state.append_usage(
                     root, {"event": "prompt", "injected": True, "why": "approval-gate"}
                 )
                 return f"{approval_note}\n{config_line}"
-            return ""
+            return config_line
         if self._index_store.load_index(root) is None:
             self._state.append_usage(root, {"event": "prompt", "injected": True, "why": "no-index"})
             output = ACTION_REQUIRED_NO_INDEX

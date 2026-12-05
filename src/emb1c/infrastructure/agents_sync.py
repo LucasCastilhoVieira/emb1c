@@ -8,19 +8,19 @@ END_MARKER = "<!-- emb1c:end -->"
 def build_protocol_block(language: str = "en", token_saver: bool = False) -> str:
     is_pt = language.strip().lower().startswith("pt")
     lang_line = (
-        "3. Memory & Finish: run `emb1c done 01 --summary \"...\"` and `emb1c check`; persist bugfixes/conventions with `emb1c context add`/`append` or `emb1c rule add` (if STALE, run `emb1c context refresh <topic>`). "
-        "LANGUAGE=pt-BR: write plans, tasks, criteria, `--summary`, contexts, and rules in pt-BR; use English/identifiers ONLY in `emb1c brief`."
+        "3. Finish: run `emb1c done 01 --summary \"...\"` & `emb1c check`; save notes/rules with `emb1c context add`/`append` or `emb1c rule add` (`emb1c context refresh <topic>` if STALE). "
+        "LANGUAGE=pt-BR: write plans, tasks, criteria, `--summary`, contexts, and rules in pt-BR; English/identifiers ONLY in `emb1c brief`."
         if is_pt
-        else "3. Memory & Finish: run `emb1c done 01 --summary \"...\"` and `emb1c check`; persist non-obvious bugfixes/conventions with `emb1c context add`/`append` or `emb1c rule add` (if STALE, run `emb1c context refresh <topic>`)."
+        else "3. Finish: run `emb1c done 01 --summary \"...\"` & `emb1c check`; save bugfixes/conventions with `emb1c context add`/`append` or `emb1c rule add` (`emb1c context refresh <topic>` if STALE)."
     )
     if token_saver:
-        lang_line += " TOKEN_SAVER=on: read line ranges (@start-end) or `emb1c scan --skeleton` instead of full files; keep replies concise."
+        lang_line += " TOKEN_SAVER=on: read line ranges (@start-end) or `emb1c scan --skeleton` instead of full files; be concise."
     return "\n".join(
         [
             START_MARKER,
             "# emb1c",
-            "1. Brief: if `PreInvocation` had `confidence != high` or relevant `not_found_in_code` (or no auto-brief), run `emb1c brief \"<english/identifier keywords>\" --plain` before reading/grepping files.",
-            "2. Plan: if editing 3+ files or refactoring, run `emb1c plan create \"<title>\" --quick --file <paths>` first; if `require_approval: true`, STOP after `plan create` and verify `emb1c plan next --claim <agent>` (`emb1c plan approve` ran) before editing.",
+            "1. Config & Brief: check `.emb1c/config.yaml`/`emb1c config:` first; if `PreInvocation` had `confidence != high` or relevant `not_found_in_code` (or no auto-brief), run `emb1c brief \"<en keywords>\" --plain` before reading/grepping.",
+            "2. Plan: if editing 3+ files or refactoring, run `emb1c plan create \"<title>\" --quick --file <paths>` first; if `require_approval: true`, STOP and verify `emb1c plan next --claim <agent>` (`emb1c plan approve`) before editing.",
             lang_line,
             END_MARKER,
         ]

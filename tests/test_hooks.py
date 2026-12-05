@@ -55,9 +55,14 @@ def test_prompt_hook_injects_brief_for_task_prompts(tmp_path: Path, monkeypatch)
 def test_prompt_hook_ignores_short_or_command_prompts(tmp_path: Path, monkeypatch) -> None:
     _project(tmp_path, monkeypatch)
     runner.invoke(app, ["brief", TASK, "--plain"])
-    for prompt in ("ok", "thanks a lot", "/help me with the invoice export function"):
+    for prompt in ("ok", "thanks a lot"):
         out = _run("prompt", "kiro", {"cwd": str(tmp_path), "prompt": prompt})
-        assert out.stdout == ""
+        assert out.stdout.startswith("emb1c config:")
+        assert "emb1c brief" not in out.stdout
+    cmd_out = _run(
+        "prompt", "kiro", {"cwd": str(tmp_path), "prompt": "/help me with the invoice export function"}
+    )
+    assert cmd_out.stdout == ""
 
 
 def test_prompt_hook_does_not_build_index(tmp_path: Path, monkeypatch) -> None:

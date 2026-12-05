@@ -155,6 +155,8 @@ def test_pt_br_language_localizes_agents_and_templates(tmp_path: Path, monkeypat
     agents_md = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
     assert "LANGUAGE=pt-BR" in agents_md
     assert "require_approval: true" in agents_md
+    assert ".emb1c/config.yaml" in agents_md
+    assert "# keep | archive | delete" in (tmp_path / ".emb1c" / "config.yaml").read_text(encoding="utf-8")
 
     index_md = (tmp_path / ".emb1c" / "general-context" / "INDEX.md").read_text(encoding="utf-8")
     assert "# Índice de Contexto Geral" in index_md
