@@ -6,7 +6,7 @@ from pathlib import Path
 
 from emb1c.application.brief_service import BriefService
 from emb1c.application.context_service import ContextService
-from emb1c.domain.entities import Plan, TaskItem
+from emb1c.domain.entities import Plan, ProjectConfig, TaskItem
 from emb1c.domain.ports import HookStateStore, IndexStore, PlanStore, RuleStore, WorkspaceStore
 from emb1c.domain.rules import path_in_scope
 from emb1c.domain.search import tokenize
@@ -111,7 +111,7 @@ class HookService:
         return f"{output}\n\n{config_line}"
 
     @staticmethod
-    def _config_summary(config: object) -> str:
+    def _config_summary(config: ProjectConfig) -> str:
         return (
             f"emb1c config: language={config.language}"
             f"|require_approval={'yes' if config.require_approval else 'no'}"

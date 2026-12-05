@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from emb1c.domain.entities import ScanReport, ScopedRule
+from emb1c.domain.entities import ProjectConfig, ScanReport, ScopedRule
 from emb1c.domain.errors import ResourceNotFoundError
 from emb1c.domain.ports import (
     AgentHookInstaller,
@@ -87,7 +87,7 @@ class WorkspaceService:
             root, language=config.language, token_saver=config.token_saver
         )
 
-    def load_config(self, root: Path):
+    def load_config(self, root: Path) -> ProjectConfig:
         return self._workspace.load_config(root)
 
     def scan(self, root: Path, max_files: int = 60) -> ScanReport:

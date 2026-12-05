@@ -17,6 +17,7 @@ from emb1c.domain.ports import (
 from emb1c.domain.rules import estimate_tokens, match_rules_for_files, truncate_to_tokens
 from emb1c.domain.search import (
     Candidate,
+    FileIndex,
     context_bonus_for,
     is_doc_path,
     is_test_path,
@@ -168,7 +169,7 @@ class BriefService:
     def _filter_text_hits(
         self,
         root: Path,
-        index: dict[str, object],
+        index: FileIndex,
         unknown_terms: list[str],
         alias_fn: object,
     ) -> list[str]:
@@ -198,7 +199,7 @@ class BriefService:
     def _find_doc_code_mismatch(
         self,
         root: Path,
-        index: dict[str, object],
+        index: FileIndex,
         task: str,
         unknown_terms: list[str],
     ) -> tuple[list[str], list[str]]:
@@ -248,12 +249,11 @@ class BriefService:
         return mismatches, list(dict.fromkeys(history))
 
     @staticmethod
-    def _to_brief_file(candidate: Candidate, index: dict[str, object] | None = None) -> BriefFile:
+    def _to_brief_file(candidate: Candidate, index: FileIndex | None = None) -> BriefFile:
         routes: list[str] = []
         if index and candidate.path in index:
             entry = index[candidate.path]
-            raw_routes = getattr(entry, "routes", [])
-            for r in raw_routes:
+            for r in entry.routes:
                 cleaned = r.removeprefix("route ").split(" -> ", 1)[0].strip()
                 if cleaned and cleaned not in routes:
                     routes.append(cleaned)
