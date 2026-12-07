@@ -41,7 +41,6 @@ class WorkspaceService:
         self,
         root: Path,
         sync_agents: bool = True,
-        agents: list[str] | None = None,
         language: str = "en",
     ) -> dict[str, object]:
         created = self._workspace.init_workspace(root, language=language)
@@ -60,8 +59,6 @@ class WorkspaceService:
             root, GITIGNORE_ENTRIES
         )
         details["gitignore"] = f"{ignore_path.name} ({ignore_action})"
-        if agents:
-            details["hooks"] = [self._hook_installer.install(root, a) for a in agents]
         return details
 
     def remove(self, root: Path) -> dict[str, object]:

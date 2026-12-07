@@ -11,6 +11,12 @@ from emb1c.domain.errors import Emb1cError, QualityGateError
 from emb1c.infrastructure.fs_store import find_project_root
 from emb1c.interface.container import AppContainer, build_container
 from emb1c.interface.hooks import AGENTS, MAX_STDIN_CHARS, run_hook
+from emb1c.interface.mcp_server import (
+    MCP_CONFIG_SNIPPET,
+    install_mcp_config,
+    serve_stdio,
+    uninstall_mcp_config,
+)
 from emb1c.interface.output import (
     OutputMode,
     render_brief,
@@ -118,12 +124,6 @@ def main(
 @app.command(help="Initialize .emb1c/ workspace and sync AGENTS.md.")
 def init(
     no_sync: bool = typer.Option(False, "--no-sync", help="Skip generating or updating AGENTS.md."),
-    agent: list[str] = typer.Option(
-        [],
-        "--agent",
-        "-a",
-        help="Install hooks for an agent (repeatable): kiro, claude, codex, cursor or antigravity.",
-    ),
     language: str = typer.Option(
         "en",
         "--language",
@@ -137,11 +137,7 @@ def init(
     container = build_container()
     root = Path.cwd().resolve()
     try:
-        details = container.workspace.init(
-            root, sync_agents=not no_sync, agents=agent, language=language
-        )
-        if agent:
-            details["indexed_files"] = container.brief.warm_index(root)
+        details = container.workspace.init(root, sync_agents=not no_sync, language=language)
     except Emb1cError as exc:
         _fail(exc, mode)
     render_message("Workspace .emb1c initialized.", details=details, mode=mode)
@@ -842,3 +838,52 @@ def hook_after_tool(agent: str = _AGENT_OPTION) -> None:
 @hook_app.command("log", help="Record a tool call in .emb1c/usage.jsonl (no prompt text).")
 def hook_log(agent: str = _AGENT_OPTION) -> None:
     _hook("log", agent)
+
+
+@app.command(help="Run the local emb1c MCP server over stdio, install client config, or print config.")
+def mcp(
+    print_config: bool = typer.Option(
+        False,
+        "--print-config",
+        help="Print ready-to-paste MCP client JSON configuration and exit.",
+    ),
+    install: list[str] = typer.Option(
+        [],
+        "--install",
+        "-i",
+        help="Install emb1c MCP server into an agent config (repeatable): kiro, antigravity, cursor, claude.",
+    ),
+    uninstall: list[str] = typer.Option(
+        [],
+        "--uninstall",
+        "-u",
+        help="Remove emb1c MCP server from an agent config (repeatable): kiro, antigravity, cursor, claude.",
+    ),
+    project: bool = typer.Option(
+        False,
+        "--project",
+        help="Install/uninstall into the current project instead of global user config.",
+    ),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    if print_config:
+        import json
+
+        print(json.dumps(MCP_CONFIG_SNIPPET, indent=2))
+        return
+    if install or uninstall:
+        mode = resolve_output_mode(plain=plain, as_json=as_json)
+        project_root = find_project_root() if project else None
+        details: dict[str, object] = {}
+        try:
+            for agent in install:
+                details[agent] = install_mcp_config(agent, project_root=project_root)
+            for agent in uninstall:
+                details[agent] = uninstall_mcp_config(agent, project_root=project_root)
+        except Emb1cError as exc:
+            _fail(exc, mode)
+        msg = "MCP server configured." if install else "MCP server removed."
+        render_message(msg, details=details, mode=mode)
+        return
+    serve_stdio(build_container())

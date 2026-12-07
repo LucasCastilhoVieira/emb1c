@@ -19,7 +19,7 @@ def build_protocol_block(language: str = "en", token_saver: bool = False) -> str
         [
             START_MARKER,
             "# emb1c",
-            "1. Config & Brief: check `.emb1c/config.yaml`/`emb1c config:` first; if `PreInvocation` had `confidence != high` or relevant `not_found_in_code` (or no auto-brief), run `emb1c brief \"<en keywords>\" --plain` before reading/grepping.",
+            "1. Config & Brief: prefer `emb1c_*` MCP tools (or CLI); check `.emb1c/config.yaml`/`emb1c config:` first, and if `PreInvocation` had `confidence != high` or `not_found_in_code` (or no auto-brief), run `emb1c brief \"<en keywords>\" --plain` before reading.",
             "2. Plan: if editing 3+ files or refactoring, run `emb1c plan create \"<title>\" --quick --file <paths>` first; if `require_approval: true`, STOP and verify `emb1c plan next --claim <agent>` (`emb1c plan approve`) before editing.",
             lang_line,
             END_MARKER,
