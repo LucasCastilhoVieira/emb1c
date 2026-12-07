@@ -19,6 +19,12 @@ GITIGNORE_ENTRIES = [
     ".emb1c/rules.yaml",
     ".emb1c/general-context/INDEX.md",
     "AGENTS.md",
+    ".kiro/",
+    ".agents/",
+    ".claude/",
+    ".codex/",
+    ".cursor/",
+    ".mcp.json",
 ]
 
 
