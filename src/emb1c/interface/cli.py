@@ -53,6 +53,11 @@ rule_app = typer.Typer(
     help="Manage path-scoped rules and pitfalls in .emb1c/rules.yaml.",
     no_args_is_help=True,
 )
+decision_app = typer.Typer(
+    name="decision",
+    help="Record architecture decisions and intentional removals in .emb1c/decisions.md.",
+    no_args_is_help=True,
+)
 hook_app = typer.Typer(
     name="hook",
     help="Entry points for agent hooks. They read JSON on stdin and never fail the agent.",
@@ -61,6 +66,7 @@ hook_app = typer.Typer(
 app.add_typer(context_app, name="context")
 app.add_typer(plan_app, name="plan")
 app.add_typer(rule_app, name="rule")
+app.add_typer(decision_app, name="decision")
 app.add_typer(hook_app, name="hook")
 
 
@@ -696,6 +702,7 @@ def scan(
 def rule_add(
     text: str = typer.Argument(..., help="Short rule or pitfall description."),
     scope: str = typer.Option("*", "--scope", "-s", help="Glob scope (e.g. src/api/*)."),
+    priority: str = typer.Option("must", "--priority", "-p", help="Rule priority: must or prefer."),
     plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
     as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
 ) -> None:
@@ -703,7 +710,7 @@ def rule_add(
     container = build_container()
     root = find_project_root()
     try:
-        rule = container.workspace.add_rule(root, scope=scope, text=text)
+        rule = container.workspace.add_rule(root, scope=scope, text=text, priority=priority)
     except Emb1cError as exc:
         _fail(exc, mode)
 
@@ -712,11 +719,55 @@ def rule_add(
         details=_with_language_details(
             container,
             root,
-            {"root": str(root), "id": rule.id, "scope": rule.scope, "text": rule.text},
+            {
+                "root": str(root),
+                "id": rule.id,
+                "priority": rule.priority,
+                "scope": rule.scope,
+                "text": rule.text,
+            },
             mode,
         ),
         mode=mode,
     )
+
+
+@decision_app.command("add")
+def decision_add(
+    title: str = typer.Argument(..., help="Short decision title (e.g. Unified photo endpoint)."),
+    why: str = typer.Option(..., "--why", "-w", help="Reason / why not to undo this decision."),
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    try:
+        path = container.workspace.add_decision(root, title=title, why=why)
+    except Emb1cError as exc:
+        _fail(exc, mode)
+    render_message(
+        f"Decision '{title.strip()}' recorded.",
+        details={"root": str(root), "path": path.relative_to(root).as_posix()},
+        mode=mode,
+    )
+
+
+@decision_app.command("list")
+def decision_list(
+    plain: bool = typer.Option(False, "--plain", help="Compact plain-text output for agents."),
+    as_json: bool = typer.Option(False, "--json", help="Structured JSON output."),
+) -> None:
+    mode = resolve_output_mode(plain=plain, as_json=as_json)
+    container = build_container()
+    root = find_project_root()
+    content = container.workspace.read_decisions(root)
+    if mode == "json":
+        from emb1c.interface.output import render_json
+
+        render_json({"root": str(root), "content": content})
+        return
+    print(content.strip() if content.strip() else "EMPTY: no decisions recorded")
 
 
 @rule_app.command("remove")

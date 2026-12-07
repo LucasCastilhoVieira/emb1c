@@ -90,7 +90,7 @@ def test_code_outranks_docs_unless_the_task_mentions_docs(tmp_path: Path, monkey
 def test_lock_and_minified_files_are_not_indexed(tmp_path: Path, monkeypatch) -> None:
     _project(tmp_path, monkeypatch)
     _brief("anything about billing")
-    stored = json.loads((tmp_path / ".emb1c" / "index.json").read_text(encoding="utf-8"))
+    stored = json.loads((tmp_path / ".emb1c" / ".cache" / "index.json").read_text(encoding="utf-8"))
     paths = set(stored["files"])
     assert {"README.md", "config.yaml", "src/net.py"} <= paths
     assert not paths & {"package-lock.json", "uv.lock", "web/app.min.js"}

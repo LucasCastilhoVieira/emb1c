@@ -8,6 +8,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import IO
 
@@ -19,6 +20,7 @@ from emb1c.domain.entities import (
     ContextDoc,
     Plan,
     ProjectConfig,
+    ScanReport,
     ScopedRule,
     TaskItem,
 )
@@ -32,10 +34,13 @@ from emb1c.domain.rules import slugify, validate_topic
 from emb1c.domain.search import FileIndex, IndexedFile, Symbol
 
 EMB1C_DIR = ".emb1c"
+CACHE_DIR = ".cache"
 CONTEXT_DIR = "general-context"
 PLANS_DIR = "plans"
 CONFIG_FILE = "config.yaml"
 RULES_FILE = "rules.yaml"
+OVERVIEW_FILE = "overview.md"
+DECISIONS_FILE = "decisions.md"
 INDEX_FILE = "INDEX.md"
 PLAN_FILE = "plan.json"
 HANDOFF_FILE = "handoff.md"
@@ -165,6 +170,9 @@ class FileSystemStore:
     def _emb1c_dir(self, root: Path) -> Path:
         return root / EMB1C_DIR
 
+    def _cache_dir(self, root: Path) -> Path:
+        return self._emb1c_dir(root) / CACHE_DIR
+
     def _context_dir(self, root: Path) -> Path:
         return self._emb1c_dir(root) / CONTEXT_DIR
 
@@ -198,7 +206,9 @@ class FileSystemStore:
     @contextmanager
     def locked(self, root: Path) -> Iterator[None]:
         self._ensure_initialized(root)
-        with open(self._emb1c_dir(root) / LOCK_FILE, "a+b") as handle:
+        cache_dir = self._cache_dir(root)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        with open(cache_dir / LOCK_FILE, "a+b") as handle:
             deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
             while not _try_lock(handle):
                 if time.monotonic() >= deadline:
@@ -218,7 +228,7 @@ class FileSystemStore:
         context_dir = self._context_dir(root)
         plans_dir = self._plans_dir(root)
 
-        for directory in (emb1c_dir, context_dir, plans_dir):
+        for directory in (emb1c_dir, self._cache_dir(root), context_dir, plans_dir):
             if not directory.exists():
                 directory.mkdir(parents=True, exist_ok=True)
                 created.append(directory)
@@ -245,7 +255,58 @@ class FileSystemStore:
             self._rebuild_context_index(root)
             created.append(index_path)
 
+        decisions_path = emb1c_dir / DECISIONS_FILE
+        if not decisions_path.exists():
+            is_pt = self._is_pt(self.load_config(root).language)
+            header = (
+                "# Decisões de Arquitetura\n\n"
+                "Registre decisões técnicas e remoções intencionais com `emb1c decision add`.\n"
+                if is_pt
+                else "# Architecture Decisions\n\n"
+                "Record technical decisions and intentional removals with `emb1c decision add`.\n"
+            )
+            decisions_path.write_text(header, encoding="utf-8")
+            created.append(decisions_path)
+
         return created
+
+    def write_overview(self, root: Path, report: ScanReport) -> Path:
+        self._ensure_initialized(root)
+        is_pt = self._is_pt(self.load_config(root).language)
+        stack_str = ", ".join(report.stack) if report.stack else ("desconhecida" if is_pt else "unknown")
+        lines = [
+            "# Visão Geral do Projeto" if is_pt else "# Project Overview",
+            "",
+            f"- **Stack:** {stack_str}",
+            f"- **Arquivos:** {report.total_files}" if is_pt else f"- **Files:** {report.total_files}",
+            "",
+            "## Estrutura" if is_pt else "## Structure",
+        ]
+        if report.directories:
+            for d in report.directories[:15]:
+                lines.append(f"- `{d.path}` ({d.files} files)")
+        elif report.files:
+            for f in report.files[:20]:
+                lines.append(f"- `{f}`")
+        else:
+            lines.append("_Nenhum arquivo indexável encontrado._" if is_pt else "_No source files found yet._")
+        target = self._emb1c_dir(root) / OVERVIEW_FILE
+        atomic_write_text(target, "\n".join(lines) + "\n")
+        return target
+
+    def append_decision(self, root: Path, title: str, why: str) -> Path:
+        self._ensure_initialized(root)
+        path = self._emb1c_dir(root) / DECISIONS_FILE
+        existing = path.read_text(encoding="utf-8") if path.is_file() else "# Architecture Decisions\n"
+        entry = f"\n## {date.today().isoformat()} — {title.strip()}\n{why.strip()}\n"
+        atomic_write_text(path, existing.rstrip() + "\n" + entry)
+        return path
+
+    def read_decisions(self, root: Path) -> str:
+        path = self._emb1c_dir(root) / DECISIONS_FILE
+        if not path.is_file():
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")
 
     def ensure_gitignore(self, root: Path, entries: list[str]) -> tuple[Path, str]:
         path = root / ".gitignore"
@@ -413,9 +474,12 @@ class FileSystemStore:
         return index_path
 
     def load_index(self, root: Path) -> FileIndex | None:
-        path = self._emb1c_dir(root) / INDEX_JSON_FILE
+        path = self._cache_dir(root) / INDEX_JSON_FILE
         if not path.is_file():
-            return None
+            legacy = self._emb1c_dir(root) / INDEX_JSON_FILE
+            if not legacy.is_file():
+                return None
+            path = legacy
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if raw.get("version") != INDEX_VERSION:
@@ -437,7 +501,7 @@ class FileSystemStore:
 
     def save_index(self, root: Path, index: FileIndex) -> Path:
         self._ensure_initialized(root)
-        path = self._emb1c_dir(root) / INDEX_JSON_FILE
+        path = self._cache_dir(root) / INDEX_JSON_FILE
         payload = {
             "version": INDEX_VERSION,
             "files": {

@@ -122,8 +122,11 @@ class BriefService:
         contexts: list[BriefContext] = []
         bodies: dict[str, str] = {}
         if confidence != "low":
-            matched_rules = match_rules_for_files(self._rules.load_rules(root), paths)
-            rules_lines = [f"[{r.id} | {r.scope}] {r.text}" for r in matched_rules]
+            matched_rules = sorted(
+                match_rules_for_files(self._rules.load_rules(root), paths),
+                key=lambda r: (0 if r.priority == "must" else 1, r.id),
+            )
+            rules_lines = [f"[{r.id} | {r.priority.upper()} | {r.scope}] {r.text}" for r in matched_rules]
             path_set = set(paths)
             for doc in docs:
                 if not path_set.intersection(doc.covers):

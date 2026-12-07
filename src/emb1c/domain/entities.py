@@ -9,6 +9,7 @@ TaskRole = Literal["architect", "coder", "tester", "reviewer"]
 TaskStatus = Literal["todo", "doing", "done"]
 PlanMode = Literal["full", "quick"]
 CompletedPlanAction = Literal["keep", "archive", "delete"]
+RulePriority = Literal["must", "prefer"]
 StaleState = Literal["OK", "STALE", "MISSING"]
 
 VALID_ROLES: tuple[TaskRole, ...] = ("architect", "coder", "tester", "reviewer")
@@ -114,6 +115,7 @@ class ScopedRule(BaseModel):
     id: str
     scope: str
     text: str
+    priority: RulePriority = "must"
     created_at: str = Field(default_factory=lambda: date.today().isoformat())
 
 

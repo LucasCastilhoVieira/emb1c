@@ -36,7 +36,7 @@ def _run(event: str, agent: str, payload: object, raw: str | None = None):
 
 
 def _usage(tmp_path: Path) -> list[dict[str, object]]:
-    path = tmp_path / ".emb1c" / "usage.jsonl"
+    path = tmp_path / ".emb1c" / ".cache" / "usage.jsonl"
     if not path.is_file():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
@@ -70,7 +70,7 @@ def test_prompt_hook_does_not_build_index(tmp_path: Path, monkeypatch) -> None:
     out = _run("prompt", "kiro", {"cwd": str(tmp_path), "prompt": TASK})
     assert "ACTION REQUIRED:" in out.stdout
     assert "emb1c brief" in out.stdout
-    assert not (tmp_path / ".emb1c" / "index.json").exists()
+    assert not (tmp_path / ".emb1c" / ".cache" / "index.json").exists()
 
 
 def test_antigravity_prompt_emits_json_once_per_prompt(tmp_path: Path, monkeypatch) -> None:
@@ -175,10 +175,10 @@ def test_cli_hook_command_reads_stdin_and_uses_exit_code_2(tmp_path: Path, monke
 
 def test_usage_log_rotates(tmp_path: Path, monkeypatch) -> None:
     _project(tmp_path, monkeypatch)
-    usage = tmp_path / ".emb1c" / "usage.jsonl"
+    usage = tmp_path / ".emb1c" / ".cache" / "usage.jsonl"
     usage.write_text("x" * (300 * 1024), encoding="utf-8")
     _run("log", "kiro", {"cwd": str(tmp_path), "tool_name": "t"})
-    assert (tmp_path / ".emb1c" / "usage.jsonl.1").is_file()
+    assert (tmp_path / ".emb1c" / ".cache" / "usage.jsonl.1").is_file()
     assert usage.stat().st_size < 1024
 
 

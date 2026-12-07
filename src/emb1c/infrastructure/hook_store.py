@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from emb1c.infrastructure.fs_store import EMB1C_DIR, atomic_write_text
+from emb1c.infrastructure.fs_store import CACHE_DIR, EMB1C_DIR, atomic_write_text
 
 USAGE_FILE = "usage.jsonl"
 MAX_USAGE_BYTES = 256 * 1024
@@ -12,7 +12,12 @@ MAX_USAGE_BYTES = 256 * 1024
 
 class FileHookStateStore:
     def _dir(self, root: Path) -> Path:
-        return root / EMB1C_DIR
+        emb1c_dir = root / EMB1C_DIR
+        if not emb1c_dir.is_dir():
+            return emb1c_dir / CACHE_DIR
+        cache = emb1c_dir / CACHE_DIR
+        cache.mkdir(parents=True, exist_ok=True)
+        return cache
 
     def append_usage(self, root: Path, record: dict[str, object]) -> None:
         directory = self._dir(root)

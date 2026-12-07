@@ -58,10 +58,14 @@ emb1c context refresh api-rules
 emb1c context append api-rules "Errors follow RFC 7807." --covers src/api/errors.py
 emb1c context remove api-rules
 
-# Path-scoped rules/pitfalls automatically injected by emb1c pack
-emb1c rule add --scope "src/api/*" "Always return errors in RFC 7807 format"
+# Path-scoped rules/pitfalls (priority: must or prefer) automatically injected by emb1c pack/brief
+emb1c rule add --scope "src/api/*" --priority must "Always return errors in RFC 7807 format"
 emb1c rule list
 emb1c rule remove R01
+
+# Architecture decisions and intentional removals (.emb1c/decisions.md)
+emb1c decision add "Unified photo endpoint" --why "Removed GET /photo/{id} on purpose; do not recreate"
+emb1c decision list
 
 # Plans (full or --quick) + lightweight multi-agent claiming & file-conflict locking
 emb1c plan create "JWT Auth"
@@ -139,7 +143,7 @@ emb1c mcp --uninstall kiro
 emb1c mcp --print-config
 ```
 
-When your agent starts, it spawns `emb1c mcp` over `stdio` (zero extra dependencies, JSON-RPC 2.0) and discovers native tools (`emb1c_brief`, `emb1c_status`, `emb1c_plan_create`, `emb1c_plan_next`, `emb1c_check`, `emb1c_done`, `emb1c_context_add`, `emb1c_context_show`, `emb1c_context_refresh`, `emb1c_rule_add`, `emb1c_scan`), resources (`emb1c://config`, `emb1c://status`), and the `emb1c_task` prompt — always reading `.emb1c/config.yaml` live. In repositories without `.emb1c/`, tools respond cleanly without creating any files.
+When your agent starts, it spawns `emb1c mcp` over `stdio` (zero extra dependencies, JSON-RPC 2.0) and discovers native tools (`emb1c_brief`, `emb1c_status`, `emb1c_plan_create`, `emb1c_plan_next`, `emb1c_check`, `emb1c_done`, `emb1c_context_add`, `emb1c_context_show`, `emb1c_context_refresh`, `emb1c_rule_add`, `emb1c_decision_add`, `emb1c_decisions_list`, `emb1c_scan`), resources (`emb1c://config`, `emb1c://status`, `emb1c://overview`, `emb1c://decisions`), and the `emb1c_task` prompt — always reading `.emb1c/config.yaml` live. In repositories without `.emb1c/`, tools respond cleanly without creating any files.
 
 ## Agent hooks (optional / advanced)
 
@@ -150,8 +154,8 @@ Rules the hooks follow:
 - They never fail the agent. Any error, invalid input, or a directory without `.emb1c/` fails open (exit code 0, with `{"decision": "allow"}` / `{"permission": "allow"}` for JSON pre-write hooks).
 - `hook prompt` re-reads `.emb1c/config.yaml` on every prompt and appends a compact `emb1c config:` summary (invalidating dedupe if config changed). When the index is missing, `confidence != high`, or more than half of the terms fall into `not_found_in_code`, the hook appends `ACTION REQUIRED` asking the agent to run `emb1c brief` manually. Brief injection is capped at 600 estimated tokens (or 350 when `token_saver: true`).
 - `hook log` tracks distinct edited files and warns when 3+ files are modified without an active plan (unless `allow_plan_create: false`).
-- The hooks do not build the index automatically; run `emb1c brief` once to warm `.emb1c/index.json`.
-- Each call is appended to `.emb1c/usage.jsonl` (event, tool, path, confidence, tokens; never the prompt text; rotated at 256 KB).
+- The hooks do not build the index automatically; run `emb1c brief` once to warm `.emb1c/.cache/index.json`.
+- Each call is appended to `.emb1c/.cache/usage.jsonl` (event, tool, path, confidence, tokens; never the prompt text; rotated at 256 KB).
 - `hook pre-write` enforces `require_approval` on file writes and also inspects shell commands (`run_command`, `Bash`, `execute_bash`, `Shell`), blocking obvious file-writing commands (`sed -i`, `tee`, `rm`, `mv`, `cp`, `>`, `python -c` writes, etc.) while allowing read-only, `emb1c`, and test commands. `emb1c done` and `emb1c check` (`plan-gate`) remain the final verification against git changes.
 
 ## Security
@@ -160,7 +164,7 @@ Rules the hooks follow:
 
 ## Multi-agent safety
 
-- Plan changes (`plan create`, `add-task`, `next --claim`, `release`, `done`) run under an exclusive lock on `.emb1c/.lock`, so concurrent agents never claim the same task. The lock works across processes on the same machine and may not work on network file systems.
+- Plan changes (`plan create`, `add-task`, `next --claim`, `release`, `done`) run under an exclusive lock on `.emb1c/.cache/.lock`, so concurrent agents never claim the same task. The lock works across processes on the same machine and may not work on network file systems.
 - State files in `.emb1c/` are written atomically (temp file + rename).
 - File locking between in-progress tasks detects overlap between files, directories and globs.
 - Every command resolves the project root by walking up to the nearest `.emb1c/` (then `.git`). `status`, `plan next` and the mutation commands print `root=` in `--plain` and `"root"` in `--json`, so you can confirm which project they touched.
@@ -172,7 +176,7 @@ Rules the hooks follow:
 
 ## `emb1c brief`
 
-`emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/index.json` (symbol names with line ranges, decorator/router HTTP paths for FastAPI/Flask/Express/Spring, paths and docstring summaries for Python, JS/TS, Go, Rust, Java, C#, Kotlin, PHP, Swift, Ruby, C and C++; other code files are indexed by path only). Documentation and configuration files (`.md`, `.rst`, `.yaml`, `.toml`, `.json`, `.ini`, `.sql`, `Dockerfile`, `Makefile`, `requirements.txt`) are indexed by path and by their headings or top-level keys; lock files and minified files are skipped. The index updates incrementally from file size and mtime.
+`emb1c brief "<task>"` answers "where do I start?" in one call, without an LLM. It keeps a local index in `.emb1c/.cache/index.json` (symbol names with line ranges, decorator/router HTTP paths for FastAPI/Flask/Express/Spring, paths and docstring summaries for Python, JS/TS, Go, Rust, Java, C#, Kotlin, PHP, Swift, Ruby, C and C++; other code files are indexed by path only). Documentation and configuration files (`.md`, `.rst`, `.yaml`, `.toml`, `.json`, `.ini`, `.sql`, `Dockerfile`, `Makefile`, `requirements.txt`) are indexed by path and by their headings or top-level keys; lock files and minified files are skipped. The index updates incrementally from file size and mtime.
 
 Ranking is word-based (camelCase and snake_case are split, accents and plurals are normalized, files under `tests/` rank lower, and less so when the task mentions tests; documentation and config files rank slightly lower unless the task mentions docs, config, install, and similar words). The output has the top files with the matching symbols, line ranges, and `routes=`, up to 3 related test files (`test=`), the files that reference the matched symbols (`used_by=`), the scoped rules for those files, and the contexts that cover them (with `STALE` warnings).
 

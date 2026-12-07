@@ -52,7 +52,7 @@ def test_mcp_handshake_lists_tools_resources_and_prompts(tmp_path: Path, monkeyp
     resources = handle_message({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, container)
     assert resources is not None
     uris = {r["uri"] for r in resources["result"]["resources"]}
-    assert {"emb1c://config", "emb1c://status"} == uris
+    assert {"emb1c://config", "emb1c://status", "emb1c://overview", "emb1c://decisions"} == uris
 
     prompts = handle_message({"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}, container)
     assert prompts is not None
@@ -270,3 +270,57 @@ def test_mcp_context_show_and_refresh(tmp_path: Path, monkeypatch) -> None:
         container,
     )
     assert show_ok is not None and "status=OK" in show_ok["result"]["content"][0]["text"]
+
+
+def test_overview_decisions_rule_priority_and_cache_layout(tmp_path: Path, monkeypatch) -> None:
+    _setup_repo(tmp_path, monkeypatch)
+    container = build_container()
+
+    assert (tmp_path / ".emb1c" / "overview.md").is_file()
+    assert (tmp_path / ".emb1c" / "decisions.md").is_file()
+    assert (tmp_path / ".emb1c" / ".cache").is_dir()
+
+    # Decision add via MCP + read via resource & CLI
+    dec = handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "emb1c_decision_add",
+                "arguments": {
+                    "title": "Unified photo route",
+                    "why": "Do not recreate GET /photo/{id}.",
+                    "root": str(tmp_path),
+                },
+            },
+        },
+        container,
+    )
+    assert dec is not None and "OK:" in dec["result"]["content"][0]["text"]
+
+    dec_res = handle_message(
+        {"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": "emb1c://decisions"}},
+        container,
+    )
+    assert dec_res is not None
+    assert "Unified photo route" in dec_res["result"]["contents"][0]["text"]
+
+    ov_res = handle_message(
+        {"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": "emb1c://overview"}},
+        container,
+    )
+    assert ov_res is not None
+    assert "Stack:" in ov_res["result"]["contents"][0]["text"]
+
+    # Rule priority ordering (MUST before PREFER)
+    assert runner.invoke(
+        app, ["rule", "add", "--scope", "src/*", "--priority", "prefer", "Prefer dataclasses"]
+    ).exit_code == 0
+    assert runner.invoke(
+        app, ["rule", "add", "--scope", "src/*", "--priority", "must", "Never log secrets"]
+    ).exit_code == 0
+    brief = json.loads(runner.invoke(app, ["brief", "export invoice", "--json"]).output)
+    assert brief["rules"][0].startswith("[R02 | MUST |")
+    assert brief["rules"][1].startswith("[R01 | PREFER |")
+    assert (tmp_path / ".emb1c" / ".cache" / "index.json").is_file()

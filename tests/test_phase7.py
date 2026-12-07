@@ -88,7 +88,7 @@ def test_brief_ranks_the_right_file_first_with_symbol_line_ranges(
     assert any(s.startswith("create_jwt_token@4-5") for s in top["symbols"])
     assert data["confidence"] in ("high", "medium")
     assert data["indexed_files"] >= 4
-    assert (tmp_path / ".emb1c" / "index.json").is_file()
+    assert (tmp_path / ".emb1c" / ".cache" / "index.json").is_file()
 
 
 def test_brief_plain_output_is_the_compact_content(tmp_path: Path, monkeypatch) -> None:
@@ -170,7 +170,7 @@ def test_index_updates_incrementally_and_survives_corruption(
     new.unlink()
     assert "src/payments/refund.py" not in [f["path"] for f in _brief("cancel subscription")["files"]]
 
-    (tmp_path / ".emb1c" / "index.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / ".emb1c" / ".cache" / "index.json").write_text("{not json", encoding="utf-8")
     assert _brief("compute invoice")["files"][0]["path"] == "src/billing/invoice.py"
 
 

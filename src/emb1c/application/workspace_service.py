@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from emb1c.domain.entities import ProjectConfig, ScanReport, ScopedRule
-from emb1c.domain.errors import ResourceNotFoundError
+from emb1c.domain.entities import ProjectConfig, RulePriority, ScanReport, ScopedRule
+from emb1c.domain.errors import ResourceNotFoundError, ValidationError
 from emb1c.domain.ports import (
     AgentHookInstaller,
     AgentSyncWriter,
@@ -51,6 +51,11 @@ class WorkspaceService:
     ) -> dict[str, object]:
         created = self._workspace.init_workspace(root, language=language)
         config = self._workspace.load_config(root)
+        overview_path = root / ".emb1c" / "overview.md"
+        if not overview_path.exists():
+            report = self._scanner.scan(root, config, max_files=40)
+            self._workspace.write_overview(root, report)
+            created.append(overview_path)
         details: dict[str, object] = {
             "root": str(root),
             "created": [p.relative_to(root).as_posix() for p in created],
@@ -104,17 +109,35 @@ class WorkspaceService:
             raise ResourceNotFoundError(f"File not found: '{rel}'.")
         return rel, self._scanner.extract_skeleton(target)
 
-    def add_rule(self, root: Path, scope: str, text: str) -> ScopedRule:
+    def add_rule(
+        self, root: Path, scope: str, text: str, priority: str = "must"
+    ) -> ScopedRule:
+        normalized_priority = priority.strip().lower()
+        if normalized_priority not in ("must", "prefer"):
+            raise ValidationError(
+                f"Invalid rule priority '{priority}'. Allowed: must, prefer."
+            )
+        valid_priority: RulePriority = "must" if normalized_priority == "must" else "prefer"
         with self._workspace.locked(root):
             rules = self._rules.load_rules(root)
             rule = ScopedRule(
                 id=next_rule_id(rules),
                 scope=scope.strip().replace("\\", "/"),
                 text=text.strip(),
+                priority=valid_priority,
             )
             rules.append(rule)
             self._rules.save_rules(root, rules)
         return rule
+
+    def add_decision(self, root: Path, title: str, why: str) -> Path:
+        if not title.strip() or not why.strip():
+            raise ValidationError("Decision title and --why reason cannot be empty.")
+        with self._workspace.locked(root):
+            return self._workspace.append_decision(root, title, why)
+
+    def read_decisions(self, root: Path) -> str:
+        return self._workspace.read_decisions(root)
 
     def remove_rule(self, root: Path, rule_id: str) -> ScopedRule:
         target_id = normalize_rule_id(rule_id)

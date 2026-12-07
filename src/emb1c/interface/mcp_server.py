@@ -150,15 +150,37 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "emb1c_rule_add",
-        "description": "Add a path-scoped rule/convention in .emb1c/rules.yaml.",
+        "description": "Add a path-scoped rule/convention in .emb1c/rules.yaml (priority: must or prefer).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {"type": "string"},
                 "scope": {"type": "string", "default": "*"},
+                "priority": {"type": "string", "enum": ["must", "prefer"], "default": "must"},
                 "root": {"type": "string"},
             },
             "required": ["text"],
+        },
+    },
+    {
+        "name": "emb1c_decision_add",
+        "description": "Record an architecture decision or intentional removal in .emb1c/decisions.md.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "why": {"type": "string"},
+                "root": {"type": "string"},
+            },
+            "required": ["title", "why"],
+        },
+    },
+    {
+        "name": "emb1c_decisions_list",
+        "description": "Read .emb1c/decisions.md to see recorded technical decisions and intentional removals.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"root": {"type": "string"}},
         },
     },
     {
@@ -187,6 +209,18 @@ RESOURCES: list[dict[str, Any]] = [
         "name": "emb1c project state",
         "description": "Compact summary of checks, active plans, contexts, rules, and config.",
         "mimeType": "text/plain",
+    },
+    {
+        "uri": "emb1c://overview",
+        "name": "emb1c project overview",
+        "description": "Architecture overview (.emb1c/overview.md) with stack and directory structure.",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uri": "emb1c://decisions",
+        "name": "emb1c architecture decisions",
+        "description": "Recorded technical decisions and intentional removals (.emb1c/decisions.md).",
+        "mimeType": "text/markdown",
     },
 ]
 
@@ -310,6 +344,18 @@ def _call_tool(name: str, args: dict[str, Any], container: AppContainer) -> dict
             )
             config_line = container.hook._config_summary(config)
             parts = [config_line, brief.content]
+            if config.require_approval:
+                if config.allow_plan_create:
+                    parts.append(
+                        "APPROVAL REQUIRED (require_approval=true): Stop and ask the user's explicit "
+                        "approval before editing ANY file (even 1 file), and wait for `emb1c plan approve` "
+                        "if a plan was created."
+                    )
+                else:
+                    parts.append(
+                        "APPROVAL REQUIRED (require_approval=true, allow_plan_create=false): Stop and ask "
+                        "the user's explicit approval in chat before editing ANY file (even 1 file)."
+                    )
             if config.token_saver:
                 parts.append(
                     "TOKEN_SAVER=on: Prefer line-range reads (@start-end) or emb1c_scan(skeleton=...) "
@@ -421,8 +467,19 @@ def _call_tool(name: str, args: dict[str, Any], container: AppContainer) -> dict
                 root,
                 scope=str(args.get("scope", "*")),
                 text=str(args["text"]),
+                priority=str(args.get("priority", "must")),
             )
-            return _text_result(f"OK: Rule '{rule.id}' saved ({rule.scope}).")
+            return _text_result(f"OK: Rule '{rule.id}' saved ({rule.priority.upper()} | {rule.scope}).")
+
+        if name == "emb1c_decision_add":
+            saved = container.workspace.add_decision(
+                root, title=str(args["title"]), why=str(args["why"])
+            )
+            return _text_result(f"OK: Decision recorded at {saved.relative_to(root).as_posix()}.")
+
+        if name == "emb1c_decisions_list":
+            content = container.workspace.read_decisions(root)
+            return _text_result(content.strip() or "No decisions recorded yet.")
 
         if name == "emb1c_scan":
             skeleton = args.get("skeleton")
@@ -454,6 +511,17 @@ def _read_resource(uri: str, container: AppContainer) -> dict[str, Any]:
         config_line = container.hook._config_summary(container.workspace.load_config(root))
         state = container.hook.session_context(root)
         return {"contents": [{"uri": uri, "mimeType": "text/plain", "text": f"{config_line}\n\n{state}"}]}
+    if uri == "emb1c://overview":
+        overview_path = root / ".emb1c" / "overview.md"
+        text = (
+            overview_path.read_text(encoding="utf-8", errors="replace")
+            if overview_path.is_file()
+            else "No .emb1c/overview.md found. Run `emb1c init`."
+        )
+        return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]}
+    if uri == "emb1c://decisions":
+        text = container.workspace.read_decisions(root) or "No .emb1c/decisions.md found."
+        return {"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]}
     raise KeyError(f"Unknown resource: {uri}")
 
 
