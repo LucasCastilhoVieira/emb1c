@@ -323,10 +323,12 @@ class PlanService:
         changed = self._git.changed_files(root)
         if config.allow_plan_create and changed is not None and len(changed) >= 3:
             plans = self._plans.list_plans(root)
-            has_approved_or_done = any(
-                p.approved or any(t.status == "done" for t in p.tasks) for p in plans
+            has_valid_plan = any(
+                (p.approved if config.require_approval else bool(p.tasks))
+                or any(t.status == "done" for t in p.tasks)
+                for p in plans
             )
-            if not has_approved_or_done:
+            if not has_valid_plan:
                 failed.append("plan-gate")
                 messages.append(
                     f"{len(changed)} files changed in git without an approved plan or `emb1c done`. "

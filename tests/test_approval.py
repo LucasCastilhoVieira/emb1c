@@ -196,3 +196,44 @@ def test_allow_plan_create_false_skips_plan_gate_in_check(tmp_path: Path, monkey
 
     res = runner.invoke(app, ["check", "--json"])
     assert res.exit_code == 0, res.output
+
+
+def test_toggling_require_approval_from_true_to_false_unblocks_existing_plan(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "dev@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Dev"], cwd=tmp_path, check=True)
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / name).write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "a.py", "b.py", "c.py"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+    _init(tmp_path, monkeypatch, require_approval=True)
+    assert (
+        runner.invoke(
+            app,
+            [
+                "plan", "create", "Toggle", "--quick", "--slug", "tog",
+                "--file", "a.py", "--file", "b.py", "--file", "c.py",
+            ],
+        ).exit_code
+        == 0
+    )
+    assert runner.invoke(app, ["plan", "next", "--claim", "a1", "--plain"]).exit_code == 1
+
+    # Switch require_approval to false without running `plan approve`
+    cfg_path = tmp_path / ".emb1c" / "config.yaml"
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    cfg["require_approval"] = False
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    for name in ("a.py", "b.py", "c.py"):
+        (tmp_path / name).write_text("x = 2\n", encoding="utf-8")
+
+    assert runner.invoke(app, ["plan", "next", "--claim", "a1", "--plain"]).exit_code == 0
+    assert runner.invoke(app, ["check", "--json"]).exit_code == 0
+    assert runner.invoke(app, ["done", "01", "--summary", "Done", "--plain"]).exit_code == 0

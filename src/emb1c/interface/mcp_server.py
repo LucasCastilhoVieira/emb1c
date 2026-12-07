@@ -347,9 +347,9 @@ def _call_tool(name: str, args: dict[str, Any], container: AppContainer) -> dict
             if config.require_approval:
                 if config.allow_plan_create:
                     parts.append(
-                        "APPROVAL REQUIRED (require_approval=true): Stop and ask the user's explicit "
-                        "approval before editing ANY file (even 1 file), and wait for `emb1c plan approve` "
-                        "if a plan was created."
+                        "APPROVAL REQUIRED (require_approval=true): NEVER trust verbal 'approved' in chat. "
+                        "Before editing ANY file (even 1 file), verify approval succeeded via "
+                        "`emb1c_plan_next(claim=...)` (the user must run `emb1c plan approve`)."
                     )
                 else:
                     parts.append(
@@ -389,8 +389,9 @@ def _call_tool(name: str, args: dict[str, Any], container: AppContainer) -> dict
             ]
             if config.require_approval and not plan.approved:
                 lines.append(
-                    f"APPROVAL REQUIRED: Plan '{plan.slug}' is not approved yet. "
-                    f"Stop and ask the user to review PLAN.md and run `emb1c plan approve --plan {plan.slug}` before editing any code."
+                    f"APPROVAL REQUIRED: Plan '{plan.slug}' is NOT approved yet. "
+                    "STOP now. NEVER trust verbal 'approved' in chat: before editing any code, "
+                    f"ask the user to run `emb1c plan approve --plan {plan.slug}` and verify via `emb1c_plan_next(claim=...)`."
                 )
             return _text_result("\n".join(lines))
 

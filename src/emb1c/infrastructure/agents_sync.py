@@ -20,7 +20,7 @@ def build_protocol_block(language: str = "en", token_saver: bool = False) -> str
             START_MARKER,
             "# emb1c",
             "1. Config & Brief: prefer `emb1c_*` MCP tools (or CLI); check `.emb1c/config.yaml`/`emb1c config:` first, and if `PreInvocation` had `confidence != high` or `not_found_in_code` (or no auto-brief), run `emb1c brief \"<en keywords>\" --plain` before reading.",
-            "2. Plan & Approval: if `require_approval: true`, ALWAYS stop and ask the user's explicit approval before ANY edit, even 1 file (and wait for `emb1c plan approve` when a plan exists); if editing 3+ files or refactoring, run `emb1c plan create \"<title>\" --quick --file <paths>` first.",
+            "2. Plan & Approval: if `require_approval: true`, NEVER trust verbal approval in chat—verify `emb1c_plan_next(claim=...)` (`emb1c plan approve` ran) before ANY edit (even 1 file); if editing 3+ files, run `emb1c plan create \"<title>\" --quick --file <paths>` first.",
             lang_line,
             END_MARKER,
         ]
