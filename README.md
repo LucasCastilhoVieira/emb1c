@@ -1,6 +1,6 @@
 # emb1c
 
-Zero-LLM Python CLI for AI coding agent orchestration, living shared memory (`.emb1c/`), lightweight multi-agent coordination, and measurable token savings across **Kiro, Claude Code, Cursor, Codex, Gemini CLI and Antigravity**.
+Zero-LLM Python CLI and MCP server for AI coding agent orchestration, living shared memory (`.emb1c/`), lightweight multi-agent coordination, and local context packing across **Kiro, Claude Code, Cursor, Codex, Gemini CLI and Antigravity**.
 
 ## Architecture
 
@@ -188,7 +188,3 @@ glossary:
 ```
 
 Context summaries and bodies also help as a bridge when they cover the right files.
-
-## What `pack` reports
-
-`emb1c pack` prints `pack_tokens`, `overhead_tokens`, `raw_tokens` and `saved`, always marked `estimated` (1 token ≈ 4 characters). `raw_tokens` is the cost of reading every context body plus the full text of the task files, `overhead_tokens` is the size of `AGENTS.md`, and `saved` compares `pack_tokens + overhead_tokens` against `raw_tokens`.
